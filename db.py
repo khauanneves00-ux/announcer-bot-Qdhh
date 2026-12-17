@@ -1,0 +1,76 @@
+import os, sqlite3, time
+
+PATH = os.environ.get("DB_PATH", "bot.db")
+_c = sqlite3.connect(PATH)
+_c.row_factory = sqlite3.Row
+_c.executescript("""
+CREATE TABLE IF NOT EXISTS guilds (guild_id INTEGER PRIMARY KEY, color INTEGER DEFAULT 5793266,
+  footer TEXT DEFAULT '', ticket_category INTEGER);
+CREATE TABLE IF NOT EXISTS channels (guild_id INTEGER, channel_id INTEGER, PRIMARY KEY(guild_id, channel_id));
+CREATE TABLE IF NOT EXISTS plans (id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id INTEGER, name TEXT, price TEXT,
+  interval_min INTEGER, duration_days INTEGER, max_ads INTEGER);
+CREATE TABLE IF NOT EXISTS subs (id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id INTEGER, user_id INTEGER,
+  plan_id INTEGER, expires_at REAL);
+CREATE TABLE IF NOT EXISTS ads (id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id INTEGER, user_id INTEGER, sub_id INTEGER,
+  channel_id INTEGER, title TEXT, body TEXT, image TEXT, last_sent REAL DEFAULT 0);
+""")
+_c.commit()
+
+def q(sql, *a): return _c.execute(sql, a).fetchall()
+def one(sql, *a): return _c.execute(sql, a).fetchone()
+def run(sql, *a):
+    cur = _c.execute(sql, a); _c.commit(); return cur.lastrowid
+
+# guild
+def guild(gid):
+    _c.execute("INSERT OR IGNORE INTO guilds(guild_id) VALUES(?)", (gid,)); _c.commit()
+    return one("SELECT * FROM guilds WHERE guild_id=?", gid)
+def set_guild(gid, **kw):
+    assert set(kw) <= {"color", "footer", "ticket_category"}
+    guild(gid)
+    run(f"UPDATE guilds SET {', '.join(k+'=?' for k in kw)} WHERE guild_id=?", *kw.values(), gid)
+
+# canais permitidos
+def allowed(gid): return [r["channel_id"] for r in q("SELECT channel_id FROM channels WHERE guild_id=?", gid)]
+def set_allowed(gid, ids):
+    _c.execute("DELETE FROM channels WHERE guild_id=?", (gid,))
+    _c.executemany("INSERT INTO channels VALUES(?,?)", [(gid, i) for i in ids]); _c.commit()
+
+# planos
+def plans(gid): return q("SELECT * FROM plans WHERE guild_id=? ORDER BY id", gid)
+def plan(pid): return one("SELECT * FROM plans WHERE id=?", pid)
+def add_plan(gid, name, price, interval, days, max_ads):
+    return run("INSERT INTO plans(guild_id,name,price,interval_min,duration_days,max_ads) VALUES(?,?,?,?,?,?)",
+               gid, name, price, interval, days, max_ads)
+def del_plan(pid):
+    sids = [r["id"] for r in q("SELECT id FROM subs WHERE plan_id=?", pid)]
+    for s in sids: run("DELETE FROM ads WHERE sub_id=?", s)
+    run("DELETE FROM subs WHERE plan_id=?", pid); run("DELETE FROM plans WHERE id=?", pid)
+
+# assinaturas
+def give(gid, uid, pid):
+    p = plan(pid)
+    return run("INSERT INTO subs(guild_id,user_id,plan_id,expires_at) VALUES(?,?,?,?)",
+               gid, uid, pid, time.time() + p["duration_days"] * 86400)
+def active_sub(gid, uid):
+    return one("""SELECT s.*, p.name, p.interval_min, p.max_ads FROM subs s JOIN plans p ON p.id=s.plan_id
+                  WHERE s.guild_id=? AND s.user_id=? AND s.expires_at>? ORDER BY s.expires_at DESC LIMIT 1""",
+               gid, uid, time.time())
+def active_subs(gid):
+    return q("""SELECT s.*, p.name FROM subs s JOIN plans p ON p.id=s.plan_id
+                WHERE s.guild_id=? AND s.expires_at>? ORDER BY s.expires_at""", gid, time.time())
+def revoke(sid):
+    run("DELETE FROM ads WHERE sub_id=?", sid); run("DELETE FROM subs WHERE id=?", sid)
+
+# anúncios
+def ads_of(gid, uid): return q("SELECT * FROM ads WHERE guild_id=? AND user_id=? ORDER BY id", gid, uid)
+def add_ad(gid, uid, sid, ch, title, body, image):
+    return run("INSERT INTO ads(guild_id,user_id,sub_id,channel_id,title,body,image) VALUES(?,?,?,?,?,?,?)",
+               gid, uid, sid, ch, title, body, image)
+def del_ad(aid, uid): run("DELETE FROM ads WHERE id=? AND user_id=?", aid, uid)
+def mark_sent(aid): run("UPDATE ads SET last_sent=? WHERE id=?", time.time(), aid)
+def due_ads():
+    now = time.time()
+    run("DELETE FROM ads WHERE sub_id IN (SELECT id FROM subs WHERE expires_at<=?)", now)
+    return q("""SELECT a.* FROM ads a JOIN subs s ON s.id=a.sub_id JOIN plans p ON p.id=s.plan_id
+                WHERE ? - a.last_sent >= p.interval_min*60""", now)

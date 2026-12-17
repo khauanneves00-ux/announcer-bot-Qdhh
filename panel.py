@@ -1,0 +1,287 @@
+import time
+import discord
+from discord import ui
+import db
+
+def fmt_date(ts): return f"<t:{int(ts)}:R>"
+
+def announcement(ad) -> ui.LayoutView:
+    """Anúncio de cliente enviado automaticamente (Components V2)."""
+    g = db.guild(ad["guild_id"])
+    v = ui.LayoutView(timeout=None)
+    c = ui.Container(accent_colour=discord.Colour(g["color"]))
+    c.add_item(ui.TextDisplay(f"## {ad['title']}"))
+    c.add_item(ui.Separator())
+    c.add_item(ui.TextDisplay(ad["body"]))
+    if ad["image"]:
+        c.add_item(ui.MediaGallery(discord.MediaGalleryItem(ad["image"])))
+    c.add_item(ui.Separator(visible=False))
+    foot = f"-# Anunciado por <@{ad['user_id']}>" + (f" · {g['footer']}" if g["footer"] else "")
+    c.add_item(ui.TextDisplay(foot))
+    v.add_item(c)
+    return v
+
+def btn(label, cb, style=discord.ButtonStyle.secondary, emoji=None):
+    b = ui.Button(label=label, style=style, emoji=emoji); b.callback = cb; return b
+
+class Owned(ui.LayoutView):
+    def __init__(self, owner, gid, guild=None):
+        super().__init__(timeout=300)
+        self.owner, self.gid, self.bot_guild = owner, gid, guild
+        self.render()
+    async def interaction_check(self, i):
+        if i.user.id != self.owner:
+            await i.response.send_message("Esse painel é de outra pessoa.", ephemeral=True); return False
+        return True
+    def container(self, title, text):
+        c = ui.Container(accent_colour=discord.Colour(db.guild(self.gid)["color"]))
+        c.add_item(ui.TextDisplay(f"## {title}")); c.add_item(ui.TextDisplay(text)); c.add_item(ui.Separator())
+        return c
+    async def go(self, i, cls): await i.response.edit_message(view=cls(self.owner, self.gid, i.guild))
+
+class Base(Owned):
+    async def home(self, i): await self.go(i, Home)
+    def back_row(self): return ui.ActionRow(btn("Voltar", self.home, emoji="⬅️"))
+
+# ================= ADMIN =================
+class Home(Base):
+    def render(self):
+        n_ch, n_pl, n_sub = len(db.allowed(self.gid)), len(db.plans(self.gid)), len(db.active_subs(self.gid))
+        c = self.container("Painel do Announcer", f"**{n_ch}** canais permitidos · **{n_pl}** planos · **{n_sub}** clientes ativos\nClientes usam `/anunciar` para publicar seus produtos.")
+        for label, desc, cls in [
+            ("Configurações", "Canais onde clientes podem anunciar.", Settings),
+            ("Ticket de proposta", "Canal privado para propostas e vendas.", Ticket),
+            ("Planos Announcer", "Crie planos e libere para clientes.", Plans),
+            ("Personalização", "Cor e rodapé dos anúncios.", Custom),
+        ]:
+            async def cb(i, cls=cls): await self.go(i, cls)
+            c.add_item(ui.Section(f"**{label}**\n{desc}", accessory=btn("Abrir", cb, discord.ButtonStyle.primary)))
+        self.add_item(c)
+
+class Settings(Base):
+    def render(self):
+        ids = db.allowed(self.gid)
+        lst = "\n".join(f"• <#{i}>" for i in ids) or "Nenhum canal permitido ainda."
+        c = self.container("Configurações", f"**Canais permitidos para anúncios de clientes:**\n{lst}\n\nSelecione abaixo (substitui a lista atual).")
+        guild = self.bot_guild
+        defaults = [ch for ch in (guild.get_channel(i) for i in ids) if ch]
+        sel = ui.ChannelSelect(channel_types=[discord.ChannelType.text, discord.ChannelType.news],
+                               placeholder="Escolha os canais permitidos", min_values=0, max_values=25,
+                               default_values=defaults)
+        async def on_sel(i):
+            db.set_allowed(self.gid, [ch.id for ch in sel.values]); await self.go(i, Settings)
+        sel.callback = on_sel
+        c.add_item(ui.ActionRow(sel))
+        self.add_item(c); self.add_item(self.back_row())
+
+class Ticket(Base):
+    def render(self):
+        c = self.container("Ticket de proposta", "Clientes descrevem a proposta e abrem um canal privado com a equipe. Depois você libera o plano em Planos Announcer.")
+        async def open_(i): await i.response.send_modal(ProposalModal(self.gid))
+        async def setcat(i):
+            if not i.channel.category:
+                return await i.response.send_message("Rode /painel num canal que esteja em uma categoria.", ephemeral=True)
+            db.set_guild(self.gid, ticket_category=i.channel.category.id)
+            await i.response.send_message(f"Tickets irão para **{i.channel.category.name}**.", ephemeral=True)
+        c.add_item(ui.ActionRow(btn("Abrir proposta", open_, discord.ButtonStyle.success, "📨"),
+                                btn("Categoria = deste canal", setcat)))
+        self.add_item(c); self.add_item(self.back_row())
+
+class ProposalModal(ui.Modal, title="Nova proposta"):
+    text = ui.TextInput(label="Sua proposta", style=discord.TextStyle.paragraph, max_length=1500)
+    def __init__(self, gid): super().__init__(); self.gid = gid
+    async def on_submit(self, i):
+        g = db.guild(self.gid); guild = i.guild
+        cat = guild.get_channel(g["ticket_category"]) if g["ticket_category"] else None
+        ow = {guild.default_role: discord.PermissionOverwrite(view_channel=False),
+              i.user: discord.PermissionOverwrite(view_channel=True, send_messages=True),
+              guild.me: discord.PermissionOverwrite(view_channel=True, send_messages=True)}
+        try:
+            ch = await guild.create_text_channel(f"proposta-{i.user.name}"[:90], overwrites=ow,
+                    category=cat if isinstance(cat, discord.CategoryChannel) else None, reason="Ticket de proposta")
+        except discord.HTTPException:
+            return await i.response.send_message("Não consegui criar o ticket (preciso de Gerenciar Canais).", ephemeral=True)
+        v = ui.LayoutView(timeout=None)
+        c = ui.Container(accent_colour=discord.Colour(g["color"]))
+        c.add_item(ui.TextDisplay(f"## Proposta de {i.user.mention}")); c.add_item(ui.Separator()); c.add_item(ui.TextDisplay(str(self.text)))
+        v.add_item(c)
+        await ch.send(view=v, allowed_mentions=discord.AllowedMentions.none())
+        await i.response.send_message(f"Ticket criado: {ch.mention}", ephemeral=True)
+
+# ---- Planos
+class PlanModal(ui.Modal, title="Criar plano Announcer"):
+    name = ui.TextInput(label="Nome do plano", max_length=40)
+    price = ui.TextInput(label="Preço (texto, ex: R$ 19,90/mês)", max_length=40)
+    interval = ui.TextInput(label="Intervalo entre anúncios (minutos)", max_length=5, default="60")
+    days = ui.TextInput(label="Duração (dias)", max_length=4, default="30")
+    max_ads = ui.TextInput(label="Máximo de anúncios ativos", max_length=3, default="1")
+    def __init__(self, gid): super().__init__(); self.gid = gid
+    async def on_submit(self, i):
+        try:
+            iv, d, m = int(str(self.interval)), int(str(self.days)), int(str(self.max_ads))
+            assert iv >= 1 and d >= 1 and m >= 1
+        except (ValueError, AssertionError):
+            return await i.response.send_message("Intervalo, duração e máximo precisam ser números maiores que 0.", ephemeral=True)
+        if len(db.plans(self.gid)) >= 20:
+            return await i.response.send_message("Limite de 20 planos.", ephemeral=True)
+        db.add_plan(self.gid, str(self.name), str(self.price), iv, d, m)
+        await i.response.send_message(f"Plano **{self.name}** criado. Reabra Planos Announcer para ver.", ephemeral=True)
+
+def plan_text(p):
+    return f"**{p['name']}** · {p['price']}\n• Um anúncio a cada {p['interval_min']} min\n• {p['duration_days']} dias · até {p['max_ads']} anúncio(s) ativo(s)"
+
+class Plans(Base):
+    def render(self):
+        ps = db.plans(self.gid)
+        c = self.container("Planos Announcer", "Planos que seus clientes podem contratar." if ps else "Nenhum plano criado ainda. Clique em **Criar plano**.")
+        for p in ps: c.add_item(ui.TextDisplay(plan_text(p)))
+        async def create(i): await i.response.send_modal(PlanModal(self.gid))
+        async def assign(i): await self.go(i, Assign)
+        async def remove(i): await self.go(i, RemovePlan)
+        c.add_item(ui.Separator())
+        c.add_item(ui.ActionRow(btn("Criar plano", create, discord.ButtonStyle.success, "➕"),
+                                btn("Liberar para cliente", assign, discord.ButtonStyle.primary),
+                                btn("Remover plano", remove, discord.ButtonStyle.danger)))
+        subs = db.active_subs(self.gid)[:10]
+        if subs:
+            c.add_item(ui.TextDisplay("**Clientes ativos**\n" + "\n".join(f"• <@{s['user_id']}> · {s['name']} · expira {fmt_date(s['expires_at'])}" for s in subs)))
+            async def revoke(i): await self.go(i, Revoke)
+            c.add_item(ui.ActionRow(btn("Revogar assinatura", revoke)))
+        self.add_item(c); self.add_item(self.back_row())
+
+class Assign(Base):
+    user = None; plan_id = None
+    def render(self):
+        ps = db.plans(self.gid)
+        c = self.container("Liberar plano", "Escolha o cliente e o plano, depois confirme." if ps else "Crie um plano primeiro.")
+        if ps:
+            us = ui.UserSelect(placeholder="Cliente")
+            async def u(i): self.user = us.values[0]; await i.response.defer()
+            us.callback = u
+            ps_sel = ui.Select(placeholder="Plano", options=[discord.SelectOption(label=p["name"], value=str(p["id"]), description=p["price"]) for p in ps])
+            async def pl(i): self.plan_id = int(ps_sel.values[0]); await i.response.defer()
+            ps_sel.callback = pl
+            async def ok(i):
+                if not self.user or not self.plan_id:
+                    return await i.response.send_message("Selecione cliente e plano.", ephemeral=True)
+                if self.user.bot:
+                    return await i.response.send_message("Escolha uma pessoa, não um bot.", ephemeral=True)
+                db.give(self.gid, self.user.id, self.plan_id)
+                await i.response.send_message(f"Plano liberado para {self.user.mention}. Ele já pode usar `/anunciar`.", ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+            c.add_item(ui.ActionRow(us)); c.add_item(ui.ActionRow(ps_sel))
+            c.add_item(ui.ActionRow(btn("Confirmar", ok, discord.ButtonStyle.success)))
+        self.add_item(c)
+        async def back(i): await self.go(i, Plans)
+        self.add_item(ui.ActionRow(btn("Voltar", back, emoji="⬅️")))
+
+class RemovePlan(Base):
+    def render(self):
+        ps = db.plans(self.gid)
+        c = self.container("Remover plano", "Remove o plano, as assinaturas e os anúncios ligados a ele." if ps else "Nenhum plano.")
+        if ps:
+            sel = ui.Select(placeholder="Plano a remover", options=[discord.SelectOption(label=p["name"], value=str(p["id"])) for p in ps])
+            async def cb(i):
+                p = db.plan(int(sel.values[0]))
+                if p and p["guild_id"] == self.gid: db.del_plan(p["id"])
+                await self.go(i, Plans)
+            sel.callback = cb; c.add_item(ui.ActionRow(sel))
+        self.add_item(c)
+        async def back(i): await self.go(i, Plans)
+        self.add_item(ui.ActionRow(btn("Voltar", back, emoji="⬅️")))
+
+class Revoke(Base):
+    def render(self):
+        subs = db.active_subs(self.gid)[:25]
+        c = self.container("Revogar assinatura", "Remove a assinatura e os anúncios do cliente." if subs else "Nenhuma assinatura ativa.")
+        if subs:
+            names = {s["id"]: s for s in subs}
+            sel = ui.Select(placeholder="Assinatura", options=[discord.SelectOption(label=f"{s['name']} · id {s['user_id']}", value=str(s["id"])) for s in subs])
+            async def cb(i):
+                if int(sel.values[0]) in names: db.revoke(int(sel.values[0]))
+                await self.go(i, Plans)
+            sel.callback = cb; c.add_item(ui.ActionRow(sel))
+        self.add_item(c)
+        async def back(i): await self.go(i, Plans)
+        self.add_item(ui.ActionRow(btn("Voltar", back, emoji="⬅️")))
+
+# ---- Personalização
+class CustomModal(ui.Modal, title="Personalizar anúncios"):
+    def __init__(self, gid):
+        super().__init__(); self.gid = gid; g = db.guild(gid)
+        self.col = ui.TextInput(label="Cor (hex, ex: #5865F2)", default=f"#{g['color']:06X}", max_length=7)
+        self.foot = ui.TextInput(label="Rodapé dos anúncios (opcional)", default=g["footer"], required=False, max_length=100)
+        self.add_item(self.col); self.add_item(self.foot)
+    async def on_submit(self, i):
+        try: color = int(str(self.col).lstrip("#"), 16) & 0xFFFFFF
+        except ValueError: return await i.response.send_message("Cor inválida.", ephemeral=True)
+        db.set_guild(self.gid, color=color, footer=str(self.foot))
+        await i.response.send_message("Salvo. Reabra o painel para ver a prévia.", ephemeral=True)
+
+class Custom(Base):
+    def render(self):
+        c = self.container("Personalização", "Visual aplicado a todos os anúncios. Prévia:")
+        self.add_item(c)
+        prev = announcement({"guild_id": self.gid, "user_id": self.owner, "title": "Produto de exemplo", "body": "Assim aparece o anúncio de um cliente.", "image": None})
+        for it in prev.children: self.add_item(it)
+        async def edit(i): await i.response.send_modal(CustomModal(self.gid))
+        c.add_item(ui.ActionRow(btn("Editar visual", edit, discord.ButtonStyle.primary, "🎨")))
+        self.add_item(self.back_row())
+
+# ================= CLIENTE =================
+class AdModal(ui.Modal, title="Novo anúncio"):
+    t = ui.TextInput(label="Título do produto", max_length=100)
+    b = ui.TextInput(label="Descrição", style=discord.TextStyle.paragraph, max_length=1500)
+    img = ui.TextInput(label="URL da imagem (opcional)", required=False, max_length=400)
+    def __init__(self, gid, ch, sub): super().__init__(); self.gid, self.ch, self.sub = gid, ch, sub
+    async def on_submit(self, i):
+        img = str(self.img).strip() or None
+        if img and not img.startswith(("http://", "https://")):
+            return await i.response.send_message("A imagem precisa ser uma URL http(s).", ephemeral=True)
+        sub = db.active_sub(self.gid, i.user.id)
+        if not sub: return await i.response.send_message("Sua assinatura expirou.", ephemeral=True)
+        if len(db.ads_of(self.gid, i.user.id)) >= sub["max_ads"]:
+            return await i.response.send_message("Você atingiu o limite de anúncios do plano.", ephemeral=True)
+        if self.ch not in db.allowed(self.gid):
+            return await i.response.send_message("Esse canal não é mais permitido.", ephemeral=True)
+        db.add_ad(self.gid, i.user.id, sub["id"], self.ch, str(self.t), str(self.b), img)
+        await i.response.send_message(f"Anúncio criado. Ele será publicado em <#{self.ch}> a cada {sub['interval_min']} min.", ephemeral=True)
+
+class Client(Owned):
+    channel = None
+    def render(self):
+        sub = db.active_sub(self.gid, self.owner)
+        if not sub:
+            c = self.container("Anunciar", "Você não tem um plano ativo. Abra um **Ticket de proposta** com a equipe para contratar.")
+            self.add_item(c); return
+        ads = db.ads_of(self.gid, self.owner)
+        c = self.container("Seus anúncios", f"**Plano:** {sub['name']} · expira {fmt_date(sub['expires_at'])}\n**Anúncios:** {len(ads)}/{sub['max_ads']} · publicados a cada {sub['interval_min']} min")
+        for a in ads: c.add_item(ui.TextDisplay(f"• **{a['title']}** em <#{a['channel_id']}>"))
+        allowed = [self.bot_guild.get_channel(i) for i in db.allowed(self.gid)]
+        allowed = [ch for ch in allowed if ch][:25]
+        if allowed:
+            sel = ui.Select(placeholder="Canal do novo anúncio", options=[discord.SelectOption(label=f"#{ch.name}", value=str(ch.id)) for ch in allowed])
+            async def pick(i): self.channel = int(sel.values[0]); await i.response.defer()
+            sel.callback = pick; c.add_item(ui.ActionRow(sel))
+            async def new(i):
+                if not self.channel: return await i.response.send_message("Escolha o canal primeiro.", ephemeral=True)
+                await i.response.send_modal(AdModal(self.gid, self.channel, sub))
+            row = [btn("Novo anúncio", new, discord.ButtonStyle.success, "📣")]
+        else:
+            c.add_item(ui.TextDisplay("Nenhum canal liberado pela equipe ainda.")); row = []
+        if ads:
+            async def rm(i): await self.go(i, ClientRemove)
+            row.append(btn("Remover anúncio", rm, discord.ButtonStyle.danger))
+        if row: c.add_item(ui.ActionRow(*row))
+        self.add_item(c)
+
+class ClientRemove(Owned):
+    def render(self):
+        ads = db.ads_of(self.gid, self.owner)[:25]
+        c = self.container("Remover anúncio", "Escolha o anúncio." if ads else "Você não tem anúncios.")
+        if ads:
+            sel = ui.Select(placeholder="Anúncio", options=[discord.SelectOption(label=a["title"][:90], value=str(a["id"])) for a in ads])
+            async def cb(i): db.del_ad(int(sel.values[0]), self.owner); await self.go(i, Client)
+            sel.callback = cb; c.add_item(ui.ActionRow(sel))
+        self.add_item(c)
+        async def back(i): await self.go(i, Client)
+        self.add_item(ui.ActionRow(btn("Voltar", back, emoji="⬅️")))
