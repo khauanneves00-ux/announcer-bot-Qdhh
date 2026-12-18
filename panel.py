@@ -61,24 +61,37 @@ class Home(Base):
 class Settings(Base):
     def render(self):
         ids = db.allowed(self.gid)
-        lst = "\n".join(f"• <#{i}>" for i in ids) or "Nenhum canal permitido ainda."
         total, on = db.count_ads(self.gid)
-        c = self.container("Configurações", f"**Canais permitidos para anúncios de clientes:**\n{lst}\n\nSelecione abaixo (substitui a lista atual).\n\n**Anúncios cadastrados:** {total} · 🟢 {on} ativos · ⏸️ {total - on} desativados")
-        guild = self.bot_guild
-        defaults = [ch for ch in (guild.get_channel(i) for i in ids) if ch]
+        c = self.container("Configurações", "Gerencie onde e quais anúncios dos clientes são publicados.")
+        c.add_item(ui.TextDisplay(f"📍 **Canais permitidos:** {len(ids)}\n📣 **Anúncios cadastrados:** {total}  ·  🟢 {on} ativos  ·  ⏸️ {total - on} desativados"))
+        c.add_item(ui.Separator())
+        async def chans(i): await self.go(i, Channels)
+        async def off(i): db.set_all_ads(self.gid, False); await self.go(i, Settings)
+        async def on_(i): db.set_all_ads(self.gid, True); await self.go(i, Settings)
+        c.add_item(ui.Section("**Canais permitidos**\nEscolha onde os clientes podem anunciar.",
+                              accessory=btn("Gerenciar", chans, discord.ButtonStyle.primary, "📍")))
+        c.add_item(ui.Section("**Desativar todos os anúncios**\nPausa a publicação de todos os anúncios cadastrados.",
+                              accessory=btn("Desativar", off, discord.ButtonStyle.danger, "⏸️")))
+        c.add_item(ui.Section("**Reativar todos os anúncios**\nRetoma a publicação de todos os anúncios cadastrados.",
+                              accessory=btn("Reativar", on_, discord.ButtonStyle.success, "▶️")))
+        self.add_item(c); self.add_item(self.back_row())
+
+class Channels(Base):
+    def render(self):
+        ids = db.allowed(self.gid)
+        lst = "\n".join(f"• <#{i}>" for i in ids) or "Nenhum canal permitido ainda."
+        c = self.container("Canais permitidos", f"{lst}\n\nSelecione abaixo para substituir a lista atual.")
+        defaults = [ch for ch in (self.bot_guild.get_channel(i) for i in ids) if ch]
         sel = ui.ChannelSelect(channel_types=[discord.ChannelType.text, discord.ChannelType.news],
                                placeholder="Escolha os canais permitidos", min_values=0, max_values=25,
                                default_values=defaults)
         async def on_sel(i):
-            db.set_allowed(self.gid, [ch.id for ch in sel.values]); await self.go(i, Settings)
+            db.set_allowed(self.gid, [ch.id for ch in sel.values]); await self.go(i, Channels)
         sel.callback = on_sel
         c.add_item(ui.ActionRow(sel))
-        async def off(i): db.set_all_ads(self.gid, False); await self.go(i, Settings)
-        async def on_(i): db.set_all_ads(self.gid, True); await self.go(i, Settings)
-        c.add_item(ui.Separator())
-        c.add_item(ui.ActionRow(btn("Desativar todos os anúncios", off, discord.ButtonStyle.danger, "⏸️"),
-                                btn("Reativar todos os anúncios", on_, discord.ButtonStyle.success, "▶️")))
-        self.add_item(c); self.add_item(self.back_row())
+        self.add_item(c)
+        async def back(i): await self.go(i, Settings)
+        self.add_item(ui.ActionRow(btn("Voltar", back, emoji="⬅️")))
 
 class Ticket(Base):
     def render(self):
