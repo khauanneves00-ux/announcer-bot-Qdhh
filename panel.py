@@ -41,7 +41,7 @@ class Owned(ui.LayoutView):
 
 class Base(Owned):
     async def home(self, i): await self.go(i, Home)
-    def back_row(self): return ui.ActionRow(btn("Voltar", self.home, emoji="⬅️"))
+    def back_row(self): return ui.ActionRow(btn("Voltar", self.home))
 
 # ================= ADMIN =================
 class Home(Base):
@@ -63,23 +63,34 @@ class Settings(Base):
         ids = db.allowed(self.gid)
         total, on = db.count_ads(self.gid)
         lst = "\n".join(f"• <#{i}>" for i in ids) or "Nenhum canal permitido ainda."
-        c = self.container("Configurações", "Tudo em um só lugar: canais permitidos e controle dos anúncios.")
-        c.add_item(ui.TextDisplay(f"**📍 Canais permitidos**\n{lst}"))
-        defaults = [ch for ch in (self.bot_guild.get_channel(i) for i in ids) if ch]
-        sel = ui.ChannelSelect(channel_types=[discord.ChannelType.text, discord.ChannelType.news],
-                               placeholder="Configurar canais (substitui a lista atual)", min_values=0, max_values=25,
-                               default_values=defaults)
-        async def on_sel(i):
-            db.set_allowed(self.gid, [ch.id for ch in sel.values]); await self.go(i, Settings)
-        sel.callback = on_sel
-        c.add_item(ui.ActionRow(sel))
+        c = self.container("Configurações", "Canais permitidos e controle dos anúncios.")
+        c.add_item(ui.TextDisplay(f"**Canais permitidos**\n{lst}"))
         c.add_item(ui.Separator())
-        c.add_item(ui.TextDisplay(f"**📣 Anúncios cadastrados:** {total}  ·  🟢 {on} ativos  ·  ⏸️ {total - on} desativados"))
+        c.add_item(ui.TextDisplay(f"**Anúncios cadastrados:** {total}  ·  {on} ativos  ·  {total - on} desativados"))
+        async def chans(i): await self.go(i, Channels)
         async def off(i): db.set_all_ads(self.gid, False); await self.go(i, Settings)
         async def on_(i): db.set_all_ads(self.gid, True); await self.go(i, Settings)
-        c.add_item(ui.ActionRow(btn("Desativar anúncios", off, discord.ButtonStyle.danger, "⏸️"),
-                                btn("Reativar anúncios", on_, discord.ButtonStyle.success, "▶️")))
+        c.add_item(ui.ActionRow(btn("Configurar canais", chans, discord.ButtonStyle.primary),
+                                btn("Desativar anúncios", off, discord.ButtonStyle.danger),
+                                btn("Reativar anúncios", on_, discord.ButtonStyle.success)))
         self.add_item(c); self.add_item(self.back_row())
+
+class Channels(Base):
+    def render(self):
+        ids = db.allowed(self.gid)
+        lst = "\n".join(f"• <#{i}>" for i in ids) or "Nenhum canal permitido ainda."
+        c = self.container("Configurar canais", f"Escolha no menu os canais onde os clientes podem anunciar. A seleção substitui a lista atual.\n\n**Atualmente:**\n{lst}")
+        defaults = [ch for ch in (self.bot_guild.get_channel(i) for i in ids) if ch]
+        sel = ui.ChannelSelect(channel_types=[discord.ChannelType.text, discord.ChannelType.news],
+                               placeholder="Selecione os canais", min_values=0, max_values=25,
+                               default_values=defaults)
+        async def on_sel(i):
+            db.set_allowed(self.gid, [ch.id for ch in sel.values]); await self.go(i, Channels)
+        sel.callback = on_sel
+        c.add_item(ui.ActionRow(sel))
+        self.add_item(c)
+        async def back(i): await self.go(i, Settings)
+        self.add_item(ui.ActionRow(btn("Voltar", back)))
 
 class Ticket(Base):
     def render(self):
@@ -90,7 +101,7 @@ class Ticket(Base):
                 return await i.response.send_message("Rode /painel num canal que esteja em uma categoria.", ephemeral=True)
             db.set_guild(self.gid, ticket_category=i.channel.category.id)
             await i.response.send_message(f"Tickets irão para **{i.channel.category.name}**.", ephemeral=True)
-        c.add_item(ui.ActionRow(btn("Abrir proposta", open_, discord.ButtonStyle.success, "📨"),
+        c.add_item(ui.ActionRow(btn("Abrir proposta", open_, discord.ButtonStyle.success),
                                 btn("Categoria = deste canal", setcat)))
         self.add_item(c); self.add_item(self.back_row())
 
@@ -146,7 +157,7 @@ class Plans(Base):
         async def assign(i): await self.go(i, Assign)
         async def remove(i): await self.go(i, RemovePlan)
         c.add_item(ui.Separator())
-        c.add_item(ui.ActionRow(btn("Criar plano", create, discord.ButtonStyle.success, "➕"),
+        c.add_item(ui.ActionRow(btn("Criar plano", create, discord.ButtonStyle.success),
                                 btn("Liberar para cliente", assign, discord.ButtonStyle.primary),
                                 btn("Remover plano", remove, discord.ButtonStyle.danger)))
         subs = db.active_subs(self.gid)[:10]
@@ -179,7 +190,7 @@ class Assign(Base):
             c.add_item(ui.ActionRow(btn("Confirmar", ok, discord.ButtonStyle.success)))
         self.add_item(c)
         async def back(i): await self.go(i, Plans)
-        self.add_item(ui.ActionRow(btn("Voltar", back, emoji="⬅️")))
+        self.add_item(ui.ActionRow(btn("Voltar", back)))
 
 class RemovePlan(Base):
     def render(self):
@@ -194,7 +205,7 @@ class RemovePlan(Base):
             sel.callback = cb; c.add_item(ui.ActionRow(sel))
         self.add_item(c)
         async def back(i): await self.go(i, Plans)
-        self.add_item(ui.ActionRow(btn("Voltar", back, emoji="⬅️")))
+        self.add_item(ui.ActionRow(btn("Voltar", back)))
 
 class Revoke(Base):
     def render(self):
@@ -209,7 +220,7 @@ class Revoke(Base):
             sel.callback = cb; c.add_item(ui.ActionRow(sel))
         self.add_item(c)
         async def back(i): await self.go(i, Plans)
-        self.add_item(ui.ActionRow(btn("Voltar", back, emoji="⬅️")))
+        self.add_item(ui.ActionRow(btn("Voltar", back)))
 
 # ---- Personalização
 class CustomModal(ui.Modal, title="Personalizar anúncios"):
@@ -231,7 +242,7 @@ class Custom(Base):
         prev = announcement({"guild_id": self.gid, "user_id": self.owner, "title": "Produto de exemplo", "body": "Assim aparece o anúncio de um cliente.", "image": None})
         for it in prev.children: self.add_item(it)
         async def edit(i): await i.response.send_modal(CustomModal(self.gid))
-        c.add_item(ui.ActionRow(btn("Editar visual", edit, discord.ButtonStyle.primary, "🎨")))
+        c.add_item(ui.ActionRow(btn("Editar visual", edit, discord.ButtonStyle.primary)))
         self.add_item(self.back_row())
 
 # ================= CLIENTE =================
@@ -262,7 +273,7 @@ class Client(Owned):
             self.add_item(c); return
         ads = db.ads_of(self.gid, self.owner)
         c = self.container("Seus anúncios", f"**Plano:** {sub['name']} · expira {fmt_date(sub['expires_at'])}\n**Anúncios:** {len(ads)}/{sub['max_ads']} · publicados a cada {sub['interval_min']} min")
-        for a in ads: c.add_item(ui.TextDisplay(f"• **{a['title']}** em <#{a['channel_id']}>" + ("" if a["active"] else " · ⏸️ desativado pela equipe")))
+        for a in ads: c.add_item(ui.TextDisplay(f"• **{a['title']}** em <#{a['channel_id']}>" + ("" if a["active"] else " · desativado pela equipe")))
         allowed = [self.bot_guild.get_channel(i) for i in db.allowed(self.gid)]
         allowed = [ch for ch in allowed if ch][:25]
         if allowed:
@@ -272,7 +283,7 @@ class Client(Owned):
             async def new(i):
                 if not self.channel: return await i.response.send_message("Escolha o canal primeiro.", ephemeral=True)
                 await i.response.send_modal(AdModal(self.gid, self.channel, sub))
-            row = [btn("Novo anúncio", new, discord.ButtonStyle.success, "📣")]
+            row = [btn("Novo anúncio", new, discord.ButtonStyle.success)]
         else:
             c.add_item(ui.TextDisplay("Nenhum canal liberado pela equipe ainda.")); row = []
         if ads:
@@ -291,4 +302,4 @@ class ClientRemove(Owned):
             sel.callback = cb; c.add_item(ui.ActionRow(sel))
         self.add_item(c)
         async def back(i): await self.go(i, Client)
-        self.add_item(ui.ActionRow(btn("Voltar", back, emoji="⬅️")))
+        self.add_item(ui.ActionRow(btn("Voltar", back)))
