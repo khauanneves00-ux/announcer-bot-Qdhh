@@ -62,7 +62,8 @@ class Settings(Base):
     def render(self):
         ids = db.allowed(self.gid)
         lst = "\n".join(f"• <#{i}>" for i in ids) or "Nenhum canal permitido ainda."
-        c = self.container("Configurações", f"**Canais permitidos para anúncios de clientes:**\n{lst}\n\nSelecione abaixo (substitui a lista atual).")
+        total, on = db.count_ads(self.gid)
+        c = self.container("Configurações", f"**Canais permitidos para anúncios de clientes:**\n{lst}\n\nSelecione abaixo (substitui a lista atual).\n\n**Anúncios cadastrados:** {total} · 🟢 {on} ativos · ⏸️ {total - on} desativados")
         guild = self.bot_guild
         defaults = [ch for ch in (guild.get_channel(i) for i in ids) if ch]
         sel = ui.ChannelSelect(channel_types=[discord.ChannelType.text, discord.ChannelType.news],
@@ -72,6 +73,11 @@ class Settings(Base):
             db.set_allowed(self.gid, [ch.id for ch in sel.values]); await self.go(i, Settings)
         sel.callback = on_sel
         c.add_item(ui.ActionRow(sel))
+        async def off(i): db.set_all_ads(self.gid, False); await self.go(i, Settings)
+        async def on_(i): db.set_all_ads(self.gid, True); await self.go(i, Settings)
+        c.add_item(ui.Separator())
+        c.add_item(ui.ActionRow(btn("Desativar todos os anúncios", off, discord.ButtonStyle.danger, "⏸️"),
+                                btn("Reativar todos os anúncios", on_, discord.ButtonStyle.success, "▶️")))
         self.add_item(c); self.add_item(self.back_row())
 
 class Ticket(Base):
@@ -255,7 +261,7 @@ class Client(Owned):
             self.add_item(c); return
         ads = db.ads_of(self.gid, self.owner)
         c = self.container("Seus anúncios", f"**Plano:** {sub['name']} · expira {fmt_date(sub['expires_at'])}\n**Anúncios:** {len(ads)}/{sub['max_ads']} · publicados a cada {sub['interval_min']} min")
-        for a in ads: c.add_item(ui.TextDisplay(f"• **{a['title']}** em <#{a['channel_id']}>"))
+        for a in ads: c.add_item(ui.TextDisplay(f"• **{a['title']}** em <#{a['channel_id']}>" + ("" if a["active"] else " · ⏸️ desativado pela equipe")))
         allowed = [self.bot_guild.get_channel(i) for i in db.allowed(self.gid)]
         allowed = [ch for ch in allowed if ch][:25]
         if allowed:

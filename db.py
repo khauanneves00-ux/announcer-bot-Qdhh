@@ -14,6 +14,8 @@ CREATE TABLE IF NOT EXISTS subs (id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id 
 CREATE TABLE IF NOT EXISTS ads (id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id INTEGER, user_id INTEGER, sub_id INTEGER,
   channel_id INTEGER, title TEXT, body TEXT, image TEXT, last_sent REAL DEFAULT 0);
 """)
+if "active" not in [r["name"] for r in _c.execute("PRAGMA table_info(ads)")]:
+    _c.execute("ALTER TABLE ads ADD COLUMN active INTEGER DEFAULT 1")
 _c.commit()
 
 def q(sql, *a): return _c.execute(sql, a).fetchall()
@@ -67,10 +69,15 @@ def ads_of(gid, uid): return q("SELECT * FROM ads WHERE guild_id=? AND user_id=?
 def add_ad(gid, uid, sid, ch, title, body, image):
     return run("INSERT INTO ads(guild_id,user_id,sub_id,channel_id,title,body,image) VALUES(?,?,?,?,?,?,?)",
                gid, uid, sid, ch, title, body, image)
+def count_ads(gid):
+    r = one("SELECT COUNT(*) n, COALESCE(SUM(active),0) on_ FROM ads WHERE guild_id=?", gid)
+    return r["n"], r["on_"]
+def set_all_ads(gid, active):
+    run("UPDATE ads SET active=? WHERE guild_id=?", 1 if active else 0, gid)
 def del_ad(aid, uid): run("DELETE FROM ads WHERE id=? AND user_id=?", aid, uid)
 def mark_sent(aid): run("UPDATE ads SET last_sent=? WHERE id=?", time.time(), aid)
 def due_ads():
     now = time.time()
     run("DELETE FROM ads WHERE sub_id IN (SELECT id FROM subs WHERE expires_at<=?)", now)
     return q("""SELECT a.* FROM ads a JOIN subs s ON s.id=a.sub_id JOIN plans p ON p.id=s.plan_id
-                WHERE ? - a.last_sent >= p.interval_min*60""", now)
+                WHERE a.active=1 AND ? - a.last_sent >= p.interval_min*60""", now)
