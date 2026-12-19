@@ -4,7 +4,7 @@ PATH = os.environ.get("DB_PATH", "bot.db")
 _c = sqlite3.connect(PATH)
 _c.row_factory = sqlite3.Row
 _c.executescript("""
-CREATE TABLE IF NOT EXISTS guilds (guild_id INTEGER PRIMARY KEY, color INTEGER DEFAULT 5793266,
+CREATE TABLE IF NOT EXISTS guilds (guild_id INTEGER PRIMARY KEY, color INTEGER DEFAULT 10181046,
   footer TEXT DEFAULT '', ticket_category INTEGER);
 CREATE TABLE IF NOT EXISTS channels (guild_id INTEGER, channel_id INTEGER, PRIMARY KEY(guild_id, channel_id));
 CREATE TABLE IF NOT EXISTS plans (id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id INTEGER, name TEXT, price TEXT,
@@ -16,6 +16,10 @@ CREATE TABLE IF NOT EXISTS ads (id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id I
 """)
 if "active" not in [r["name"] for r in _c.execute("PRAGMA table_info(ads)")]:
     _c.execute("ALTER TABLE ads ADD COLUMN active INTEGER DEFAULT 1")
+if _c.execute("PRAGMA user_version").fetchone()[0] < 1:
+    # migração única: servidores que ainda usam o azul padrão antigo passam para o roxo
+    _c.execute("UPDATE guilds SET color=10181046 WHERE color=5793266")
+    _c.execute("PRAGMA user_version=1")
 _c.commit()
 
 def q(sql, *a): return _c.execute(sql, a).fetchall()
@@ -25,7 +29,7 @@ def run(sql, *a):
 
 # guild
 def guild(gid):
-    _c.execute("INSERT OR IGNORE INTO guilds(guild_id) VALUES(?)", (gid,)); _c.commit()
+    _c.execute("INSERT OR IGNORE INTO guilds(guild_id, color) VALUES(?, 10181046)", (gid,)); _c.commit()
     return one("SELECT * FROM guilds WHERE guild_id=?", gid)
 def set_guild(gid, **kw):
     assert set(kw) <= {"color", "footer", "ticket_category"}
