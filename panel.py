@@ -348,6 +348,34 @@ async def sub_status(i: discord.Interaction):
     v, _ = _simple(i.guild_id, "Minha assinatura", text)
     await i.response.send_message(view=v, ephemeral=True)
 
+class Register(Owned):
+    channel = None
+    def render(self):
+        sub = db.active_sub(self.gid, self.owner)
+        if not sub:
+            self.add_item(self.container("Cadastrar Announcer", "Você não tem uma assinatura ativa. Veja os **Planos Announcer** e abra uma proposta para contratar.")); return
+        used = len(db.ads_of(self.gid, self.owner))
+        c = self.container("Cadastrar Announcer", f"**Plano:** {sub['name']}\n• **Anúncios:** {used}/{sub['max_ads']}\n• **Publicação:** a cada {sub['interval_min']} min")
+        if used >= sub["max_ads"]:
+            c.add_item(ui.TextDisplay("Você atingiu o limite de anúncios do plano. Remova um em **Meus Announcers** para cadastrar outro."))
+            self.add_item(c); return
+        chans = [ch for ch in (self.bot_guild.get_channel(i) for i in db.allowed(self.gid)) if ch][:25]
+        if not chans:
+            c.add_item(ui.TextDisplay("Nenhum canal foi liberado pela equipe ainda."))
+            self.add_item(c); return
+        sel = ui.Select(placeholder="Escolha o canal do anúncio",
+                        options=[discord.SelectOption(label=f"#{ch.name}", value=str(ch.id)) for ch in chans])
+        async def pick(i): self.channel = int(sel.values[0]); await i.response.defer()
+        sel.callback = pick
+        async def go_on(i):
+            if not self.channel: return await i.response.send_message("Escolha o canal primeiro.", ephemeral=True)
+            await i.response.send_modal(AdModal(self.gid, self.channel, sub))
+        c.add_item(ui.ActionRow(sel)); c.add_item(ui.ActionRow(btn("Continuar", go_on)))
+        self.add_item(c)
+
+async def register(i: discord.Interaction):
+    await i.response.send_message(view=Register(i.user.id, i.guild_id, i.guild), ephemeral=True)
+
 async def my_ads(i: discord.Interaction):
     await i.response.send_message(view=Client(i.user.id, i.guild_id, i.guild), ephemeral=True)
 
@@ -370,10 +398,18 @@ class SetupPanel(ui.LayoutView):
         c.add_item(ui.TextDisplay("Divulgue seu produto com anúncios automáticos. Gerencie sua assinatura e seus anúncios por este painel."))
         c.add_item(ui.Separator())
         row = ui.ActionRow()
-        for label, cid, cb in [("Minha assinatura", "announcer:sub", sub_status),
-                               ("Meus anúncios", "announcer:ads", my_ads),
-                               ("Contratar plano", "announcer:hire", hire)]:
+        for label, cid, cb in [("Cadastrar Announcer", "announcer:register", register),
+                               ("Meus Announcers", "announcer:ads", my_ads),
+                               ("Planos Announcer", "announcer:hire", hire)]:
             b = ui.Button(label=label, style=discord.ButtonStyle.secondary, custom_id=cid)
             b.callback = cb; row.add_item(b)
         c.add_item(row)
         self.add_item(c)
+
+class LegacyPanel(ui.LayoutView):
+    """Só atende o botão antigo 'Minha assinatura' de painéis já enviados antes da mudança de ordem."""
+    def __init__(self):
+        super().__init__(timeout=None)
+        row = ui.ActionRow()
+        b = ui.Button(label="Minha assinatura", custom_id="announcer:sub"); b.callback = sub_status
+        row.add_item(b); self.add_item(row)
