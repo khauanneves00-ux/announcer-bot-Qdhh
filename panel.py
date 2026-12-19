@@ -1,4 +1,4 @@
-import time
+import asyncio, time
 import discord
 from discord import ui
 import db
@@ -65,7 +65,119 @@ class ProposalButton(ui.DynamicItem[ui.Button], template=r"announcer:proposal:(?
         ad = db.one("SELECT * FROM ads WHERE id=?", self.ad_id)
         if not ad or ad["guild_id"] != i.guild_id:
             return await i.response.send_message("Esse anúncio não está mais disponível.", ephemeral=True)
-        await i.response.send_modal(ProposalModal(i.guild_id, ad=ad))
+        await open_deal(i, ad)
+
+# ---- Proposta de um anúncio: ticket com valor e confirmação
+def deal_view(d, stage):
+    """Mensagem do ticket em cada etapa: value (definir valor), check (conferir valor), summary (resumo)."""
+    v = ui.LayoutView(timeout=None)
+    c = ui.Container(accent_colour=discord.Colour(db.guild(d["guild_id"])["color"]))
+    if stage == "value":
+        c.add_item(ui.TextDisplay("## Defina o valor da proposta"))
+        c.add_item(ui.Separator())
+        c.add_item(ui.TextDisplay(f"Anúncio: **{d['ad_title']}**\nInforme o valor que você quer propor ou cancele a solicitação (o canal será apagado)."))
+        c.add_item(ui.Separator())
+        c.add_item(ui.ActionRow(DealButton("setvalue", d["id"], "Definir valor"), DealButton("cancel", d["id"], "Cancelar")))
+    elif stage == "check":
+        c.add_item(ui.TextDisplay("## Valor configurado"))
+        c.add_item(ui.Separator())
+        c.add_item(ui.TextDisplay(f"Anúncio: **{d['ad_title']}**\n## {db.brl(d['value_cents'])}"))
+        c.add_item(ui.Separator())
+        c.add_item(ui.ActionRow(DealButton("confirmvalue", d["id"], "Confirmar valor"), DealButton("editvalue", d["id"], "Editar")))
+    else:
+        c.add_item(ui.TextDisplay("## Resumo da proposta"))
+        c.add_item(ui.Separator())
+        c.add_item(ui.TextDisplay(f"**Anúncio:** {d['ad_title']}\n**Dono do anúncio:** <@{d['seller_id']}>\n**Proposta de:** <@{d['buyer_id']}>\n**Valor:** {db.brl(d['value_cents'])}"))
+        c.add_item(ui.Separator())
+        c.add_item(ui.ActionRow(DealButton("ok", d["id"], "Confirmar"), DealButton("no", d["id"], "Cancelar")))
+    v.add_item(c)
+    return v
+
+async def open_deal(i, ad):
+    """Clique em Abrir Proposta: cria o ticket privado só com quem clicou e manda a etapa de definir o valor."""
+    if ad["user_id"] == i.user.id:
+        return await i.response.send_message("Você não pode abrir proposta no seu próprio anúncio.", ephemeral=True)
+    for d in db.open_deals(i.guild_id, ad["id"], i.user.id):
+        if i.guild.get_channel(d["channel_id"]):
+            return await i.response.send_message(f"Você já tem uma proposta aberta para esse anúncio: <#{d['channel_id']}>", ephemeral=True)
+    g = db.guild(i.guild_id); guild = i.guild
+    cat = guild.get_channel(g["ticket_category"]) if g["ticket_category"] else None
+    ow = {guild.default_role: discord.PermissionOverwrite(view_channel=False),
+          i.user: discord.PermissionOverwrite(view_channel=True, send_messages=True),
+          guild.me: discord.PermissionOverwrite(view_channel=True, send_messages=True)}
+    try:
+        ch = await guild.create_text_channel(f"proposta-{i.user.name}"[:90], overwrites=ow,
+                category=cat if isinstance(cat, discord.CategoryChannel) else None, reason="Proposta de anúncio")
+    except discord.HTTPException:
+        return await i.response.send_message("Não consegui criar o ticket (preciso de Gerenciar Canais).", ephemeral=True)
+    d = db.deal(db.add_deal(i.guild_id, ch.id, ad, i.user.id))
+    await ch.send(f"{i.user.mention}", view=deal_view(d, "value"), allowed_mentions=discord.AllowedMentions(users=[i.user]))
+    await i.response.send_message(f"Ticket criado: {ch.mention}", ephemeral=True)
+
+class ValueModal(ui.Modal, title="Valor da proposta"):
+    value = ui.TextInput(label="Valor em R$ (ex: 49,90)", max_length=12)
+    def __init__(self, d):
+        super().__init__(); self.did = d["id"]
+        if d["value_cents"]: self.value.default = f"{d['value_cents'] / 100:.2f}".replace(".", ",")
+    async def on_submit(self, i):
+        d = db.deal(self.did)
+        if not d or d["status"] not in ("value", "check"):
+            return await i.response.send_message("Essa etapa já passou.", ephemeral=True)
+        cents = db.parse_money(str(self.value))
+        if cents is None or cents <= 0:
+            return await i.response.send_message("Valor inválido. Use um número, por exemplo 49,90.", ephemeral=True)
+        db.set_deal(d["id"], value_cents=cents, status="check")
+        await i.response.edit_message(view=deal_view(db.deal(d["id"]), "check"))
+
+async def drop_deal(i, d, text):
+    """Cancela a proposta e apaga o canal do ticket."""
+    db.set_deal(d["id"], status="cancelled")
+    await i.response.send_message(text)
+    await asyncio.sleep(3)
+    try: await i.channel.delete(reason="Proposta cancelada")
+    except discord.HTTPException: pass
+
+class DealButton(ui.DynamicItem[ui.Button], template=r"announcer:deal:(?P<act>[a-z]+):(?P<id>[0-9]+)"):
+    """Botões do ticket da proposta. Continuam funcionando depois de reiniciar o bot."""
+    def __init__(self, act, did, label=None, style=discord.ButtonStyle.secondary):
+        super().__init__(ui.Button(label=label, style=style, custom_id=f"announcer:deal:{act}:{did}"))
+        self.act, self.did = act, did
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match): return cls(match["act"], int(match["id"]), item.label)
+    async def callback(self, i: discord.Interaction):
+        d = db.deal(self.did)
+        if not d or d["channel_id"] != i.channel_id or d["status"] == "cancelled":
+            return await i.response.send_message("Essa proposta não está mais aberta.", ephemeral=True)
+        who = (d["buyer_id"], d["seller_id"]) if self.act in ("ok", "no") else (d["buyer_id"],)
+        if i.user.id not in who:
+            return await i.response.send_message("Só quem abriu a proposta pode usar esse botão." if len(who) == 1 else "Só quem participa da proposta pode usar esse botão.", ephemeral=True)
+        stage = {"setvalue": ("value",), "cancel": ("value",), "editvalue": ("check",), "confirmvalue": ("check",),
+                 "ok": ("summary",), "no": ("summary",)}.get(self.act)
+        if not stage or d["status"] not in stage:
+            return await i.response.send_message("Essa etapa já passou.", ephemeral=True)
+        if self.act in ("setvalue", "editvalue"):
+            return await i.response.send_modal(ValueModal(d))
+        if self.act == "cancel":
+            return await drop_deal(i, d, "Solicitação cancelada. O canal será apagado.")
+        if self.act == "no":
+            return await drop_deal(i, d, f"{i.user.mention} cancelou a proposta. O canal será apagado.")
+        if self.act == "confirmvalue":
+            try: seller = i.guild.get_member(d["seller_id"]) or await i.guild.fetch_member(d["seller_id"])
+            except discord.HTTPException:
+                return await i.response.send_message("O dono do anúncio não está mais no servidor, não consigo adicioná-lo.", ephemeral=True)
+            try: await i.channel.set_permissions(seller, view_channel=True, send_messages=True)
+            except discord.HTTPException:
+                return await i.response.send_message("Não consegui adicionar o dono do anúncio ao ticket (o bot precisa de Gerenciar Canais e Gerenciar Cargos).", ephemeral=True)
+            db.set_deal(d["id"], status="summary")
+            await i.response.edit_message(view=deal_view(db.deal(d["id"]), "summary"))
+            return await i.followup.send(f"{seller.mention}, você recebeu uma proposta para o anúncio **{d['ad_title']}**.",
+                                         allowed_mentions=discord.AllowedMentions(users=[seller]))
+        # ok: cada pessoa confirma uma vez
+        done = [x for x in d["confirmed"].split(",") if x]
+        if str(i.user.id) in done:
+            return await i.response.send_message("Você já confirmou essa proposta.", ephemeral=True)
+        db.set_deal(d["id"], confirmed=",".join(done + [str(i.user.id)]))
+        await i.response.send_message(f"{i.user.mention} confirmou a proposta", allowed_mentions=discord.AllowedMentions.none())
 
 def btn(label, cb, style=discord.ButtonStyle.secondary, emoji=None, disabled=False):
     b = ui.Button(label=label, style=style, emoji=emoji, disabled=disabled); b.callback = cb; return b
@@ -173,18 +285,13 @@ class Ticket(Base):
 
 class ProposalModal(ui.Modal, title="Nova proposta"):
     text = ui.TextInput(label="Sua proposta", style=discord.TextStyle.paragraph, max_length=1500)
-    def __init__(self, gid, plan=None, ad=None): super().__init__(); self.gid, self.plan, self.ad = gid, plan, ad
+    def __init__(self, gid, plan=None): super().__init__(); self.gid, self.plan = gid, plan
     async def on_submit(self, i):
         g = db.guild(self.gid); guild = i.guild
         cat = guild.get_channel(g["ticket_category"]) if g["ticket_category"] else None
         ow = {guild.default_role: discord.PermissionOverwrite(view_channel=False),
               i.user: discord.PermissionOverwrite(view_channel=True, send_messages=True),
               guild.me: discord.PermissionOverwrite(view_channel=True, send_messages=True)}
-        seller = None
-        if self.ad and self.ad["user_id"] != i.user.id:  # o anunciante também entra no ticket
-            try: seller = guild.get_member(self.ad["user_id"]) or await guild.fetch_member(self.ad["user_id"])
-            except discord.HTTPException: seller = None
-            if seller: ow[seller] = discord.PermissionOverwrite(view_channel=True, send_messages=True)
         try:
             ch = await guild.create_text_channel(f"proposta-{i.user.name}"[:90], overwrites=ow,
                     category=cat if isinstance(cat, discord.CategoryChannel) else None, reason="Ticket de proposta")
@@ -192,10 +299,9 @@ class ProposalModal(ui.Modal, title="Nova proposta"):
             return await i.response.send_message("Não consegui criar o ticket (preciso de Gerenciar Canais).", ephemeral=True)
         v = ui.LayoutView(timeout=None)
         c = ui.Container(accent_colour=discord.Colour(g["color"]))
-        c.add_item(ui.TextDisplay(f"## Proposta de {i.user.mention}" + (f" · Plano {self.plan}" if self.plan else "") + (f" · Anúncio: {self.ad['title']}" if self.ad else ""))); c.add_item(ui.Separator()); c.add_item(ui.TextDisplay(str(self.text)))
+        c.add_item(ui.TextDisplay(f"## Proposta de {i.user.mention}" + (f" · Plano {self.plan}" if self.plan else ""))); c.add_item(ui.Separator()); c.add_item(ui.TextDisplay(str(self.text)))
         v.add_item(c)
-        await ch.send(view=v, allowed_mentions=discord.AllowedMentions(users=[seller]) if seller else discord.AllowedMentions.none())
-        if seller: await ch.send(f"{seller.mention}, você recebeu uma proposta para o anúncio **{self.ad['title']}**.", allowed_mentions=discord.AllowedMentions(users=[seller]))
+        await ch.send(view=v, allowed_mentions=discord.AllowedMentions.none())
         await i.response.send_message(f"Ticket criado: {ch.mention}", ephemeral=True)
 
 # ---- Planos

@@ -63,6 +63,12 @@ if _c.execute("PRAGMA user_version").fetchone()[0] < 5:
     # migração única: a cor padrão volta a ser o roxo #9D00FF
     _c.execute("UPDATE guilds SET color=10289407 WHERE color=2948869")
     _c.execute("PRAGMA user_version=5")
+if _c.execute("PRAGMA user_version").fetchone()[0] < 6:
+    # propostas abertas pelo botão do anúncio (ticket com valor e confirmação)
+    _c.execute("""CREATE TABLE IF NOT EXISTS deals (id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id INTEGER, channel_id INTEGER,
+      ad_id INTEGER, ad_title TEXT, buyer_id INTEGER, seller_id INTEGER, value_cents INTEGER,
+      status TEXT DEFAULT 'value', confirmed TEXT DEFAULT '')""")
+    _c.execute("PRAGMA user_version=6")
 _c.commit()
 
 def q(sql, *a): return _c.execute(sql, a).fetchall()
@@ -151,3 +157,14 @@ def analytics(gid):
         out["periods"].append((label, r["n"], r["total"]))
     out["unpriced"] = one("SELECT COUNT(*) n FROM plans WHERE guild_id=? AND COALESCE(price_cents,0)=0", gid)["n"]
     return out
+
+# propostas (tickets abertos pelo botão do anúncio)
+def add_deal(gid, ch, ad, buyer):
+    return run("INSERT INTO deals(guild_id,channel_id,ad_id,ad_title,buyer_id,seller_id) VALUES(?,?,?,?,?,?)",
+               gid, ch, ad["id"], ad["title"], buyer, ad["user_id"])
+def deal(did): return one("SELECT * FROM deals WHERE id=?", did)
+def open_deals(gid, ad_id, buyer):
+    return q("SELECT * FROM deals WHERE guild_id=? AND ad_id=? AND buyer_id=? AND status!='cancelled'", gid, ad_id, buyer)
+def set_deal(did, **kw):
+    assert set(kw) <= {"value_cents", "status", "confirmed"}
+    run(f"UPDATE deals SET {', '.join(k+'=?' for k in kw)} WHERE id=?", *kw.values(), did)
