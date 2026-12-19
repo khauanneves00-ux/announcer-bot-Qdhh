@@ -30,7 +30,7 @@ class Bot(discord.Client):
         self.add_view(panel.InfoPanel())  # só atende mensagens antigas
         self.add_view(panel.ManagePanel())
         self.add_view(panel.FaqPanel())
-        self.add_dynamic_items(panel.PlanButton)
+        self.add_dynamic_items(panel.PlanButton, panel.ProposalButton)
         self.add_view(panel.LegacyPanel())
         await self.tree.sync()
         self.announcer.start()
