@@ -147,6 +147,14 @@ class ValueModal(ui.Modal, title="Valor da proposta"):
         if edit: await i.response.edit_message(view=view)
         else: await i.response.send_message(view=view)
 
+async def clear_channel(ch, bot_id):
+    """Apaga as mensagens do ticket. Sem Gerenciar Mensagens, apaga só as do próprio bot."""
+    try: await ch.purge(limit=None)
+    except discord.Forbidden:
+        try: await ch.purge(limit=None, check=lambda m: m.author.id == bot_id, bulk=False)
+        except discord.HTTPException: pass
+    except discord.HTTPException: pass
+
 async def drop_deal(i, d, text):
     """Cancela a proposta e apaga o canal do ticket."""
     db.set_deal(d["id"], status="cancelled")
@@ -187,9 +195,11 @@ class DealButton(ui.DynamicItem[ui.Button], template=r"announcer:deal:(?P<act>[a
             except discord.HTTPException:
                 return await i.response.send_message("Não consegui adicionar o dono do anúncio ao ticket (o bot precisa de Gerenciar Canais e Gerenciar Cargos).", ephemeral=True)
             db.set_deal(d["id"], status="summary")
-            await i.response.send_message(view=notice(d["guild_id"], "Participante adicionado", f"{seller.mention} foi adicionado(a) ao ticket, vocês podem conversar sobre a proposta."),
-                                          allowed_mentions=discord.AllowedMentions(users=[seller]))
-            return await i.followup.send(view=deal_view(db.deal(d["id"]), "summary"))
+            await i.response.defer()
+            await clear_channel(i.channel, i.client.user.id)  # apaga as mensagens anteriores do ticket
+            await i.channel.send(view=deal_view(db.deal(d["id"]), "summary"))
+            return await i.channel.send(view=notice(d["guild_id"], "Participante adicionado", f"{seller.mention} foi adicionado(a) ao ticket, vocês podem conversar sobre a proposta."),
+                                        allowed_mentions=discord.AllowedMentions(users=[seller]))
         # ok: cada pessoa confirma uma vez
         done = [x for x in d["confirmed"].split(",") if x]
         if str(i.user.id) in done:
