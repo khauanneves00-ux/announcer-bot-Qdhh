@@ -29,6 +29,7 @@ class Bot(discord.Client):
         await self.load_emojis()
         self.add_view(panel.InfoPanel())  # só atende mensagens antigas
         self.add_view(panel.ManagePanel())
+        self.add_view(panel.FaqPanel())
         for pv in panel.PlansPanels(): self.add_view(pv)
         self.add_view(panel.LegacyPanel())
         await self.tree.sync()
@@ -76,7 +77,7 @@ async def setup_announcer(i: discord.Interaction):
 
 @setup.command(name="planos", description="Envia neste canal as embeds de assinatura dos planos")
 async def setup_planos(i: discord.Interaction):
-    await send_panels(i, [panel.PlansHeader(i.guild_id)] + panel.PlansPanels(i.guild_id), "Embeds dos planos enviadas neste canal.")
+    await send_panels(i, [panel.PlansHeader(i.guild_id)] + panel.PlansPanels(i.guild_id) + [panel.FaqPanel(i.guild_id)], "Embeds dos planos enviadas neste canal.")
 
 bot.tree.add_command(setup)
 

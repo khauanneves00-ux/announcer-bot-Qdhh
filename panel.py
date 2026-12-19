@@ -464,6 +464,19 @@ def PlansHeader(gid=None):
     v.add_item(c)
     return v
 
+def FaqPanel(gid=None):
+    """Última embed do /setup planos: descrição curta e botão FAQ."""
+    v = ui.LayoutView(timeout=None)
+    c = ui.Container(accent_colour=discord.Colour(db.guild(gid)["color"] if gid else DEFAULT_COLOR))
+    c.add_item(ui.TextDisplay("## FAQ"))
+    c.add_item(ui.TextDisplay("Ficou com alguma dúvida? Veja as respostas para as perguntas mais comuns sobre os planos e os anúncios."))
+    c.add_item(ui.Separator())
+    b = ui.Button(label="FAQ", style=discord.ButtonStyle.secondary, custom_id="announcer:faq")
+    b.callback = faq
+    c.add_item(ui.ActionRow(b))
+    v.add_item(c)
+    return v
+
 def PlansPanels(gid=None):
     return [PlanPanel(k, gid) for k, _, _ in TIERS]
 
