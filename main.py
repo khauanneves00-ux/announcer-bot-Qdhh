@@ -62,11 +62,12 @@ setup = app_commands.Group(name="setup", description="Configuração do bot", gu
 async def setup_announcer(i: discord.Interaction):
     if not i.user.guild_permissions.manage_guild:
         return await i.response.send_message("Você precisa de Gerenciar Servidor.", ephemeral=True)
+    await i.response.defer(ephemeral=True)
     try:
         await i.channel.send(view=panel.MainPanel(i.guild_id))
     except discord.HTTPException:
-        return await i.response.send_message("Não consegui enviar neste canal (preciso de Ver Canal e Enviar Mensagens).", ephemeral=True)
-    await i.response.send_message("Painel enviado neste canal.", ephemeral=True)
+        return await i.followup.send("Não consegui enviar neste canal (preciso de Ver Canal e Enviar Mensagens).", ephemeral=True)
+    await i.followup.send("Painel enviado neste canal.", ephemeral=True)
 
 bot.tree.add_command(setup)
 
