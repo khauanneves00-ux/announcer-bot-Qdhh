@@ -383,13 +383,13 @@ async def my_ads(i: discord.Interaction):
     await i.response.send_message(view=Client(i.user.id, i.guild_id, i.guild), ephemeral=True)
 
 async def faq(i: discord.Interaction):
-    """Dúvidas: só quem clicou vê (mensagem efêmera)."""
+    """FAQ: só quem clicou vê (mensagem efêmera)."""
     text = ("**Como funciona?**\nVocê assina um plano, cadastra seu anúncio e o bot o publica sozinho no canal escolhido, "
             "no intervalo do plano.\n\n"
             "**Como contrato?**\nEm **Planos Announcer**, clique em Assinar no plano desejado e abra uma proposta. A equipe libera o plano para você.\n\n"
             "**Como cadastro meu anúncio?**\nDepois de liberado, use **Configurar anúncios** e clique em Novo anúncio.\n\n"
             "**Como altero ou removo um anúncio?**\nTambém em **Configurar anúncios**.")
-    v, _ = _simple(i.guild_id, "Dúvidas", text)
+    v, _ = _simple(i.guild_id, "FAQ", text)
     await i.response.send_message(view=v, ephemeral=True)
 
 TIERS = [("basic", "Basic", "Para começar a divulgar seu produto."),
@@ -448,8 +448,8 @@ def InfoPanel(gid=None):
         "• Você acompanha, altera e remove seus anúncios quando quiser.",
         [("Planos Announcer", "announcer:hire", hire,
           "**Planos Announcer**\nVeja os planos Basic, Plus e Premium e assine o seu."),
-         ("Dúvidas (FAQ)", "announcer:faq", faq,
-          "**Dúvidas (FAQ)**\nEntenda como funcionam os planos e os anúncios.")])
+         ("FAQ", "announcer:faq", faq,
+          "**FAQ**\nEntenda como funcionam os planos e os anúncios.")])
 
 def ManagePanel(gid=None):
     """Painel 2: cadastrar e configurar announcers, cada um com sua descrição."""
