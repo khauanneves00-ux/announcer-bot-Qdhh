@@ -428,7 +428,7 @@ async def hire(i: discord.Interaction):
 
 def _panel(gid, title, intro, sections):
     """Painel persistente: título e introdução, depois uma seção por botão
-    (descrição ao lado do botão), separadas por linhas."""
+    (descrição com o botão logo abaixo), separadas por linhas."""
     v = ui.LayoutView(timeout=None)
     c = ui.Container(accent_colour=discord.Colour(db.guild(gid)["color"] if gid else DEFAULT_COLOR))
     c.add_item(ui.TextDisplay(f"## {title}"))
@@ -437,7 +437,8 @@ def _panel(gid, title, intro, sections):
         c.add_item(ui.Separator())
         b = ui.Button(label=label, style=discord.ButtonStyle.secondary, custom_id=cid)
         b.callback = cb
-        c.add_item(ui.Section(desc, accessory=b))
+        c.add_item(ui.TextDisplay(desc))
+        c.add_item(ui.ActionRow(b))
     v.add_item(c)
     return v
 
