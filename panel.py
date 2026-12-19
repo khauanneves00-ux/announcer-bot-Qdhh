@@ -454,6 +454,16 @@ def PlanPanel(key, gid=None):
     v.add_item(c)
     return v
 
+def PlansHeader(gid=None):
+    """Embed de título dos planos, enviada antes das embeds de cada plano (sem botões)."""
+    v = ui.LayoutView(timeout=None)
+    c = ui.Container(accent_colour=discord.Colour(db.guild(gid)["color"] if gid else DEFAULT_COLOR))
+    c.add_item(ui.TextDisplay("## Planos Announcer"))
+    c.add_item(ui.TextDisplay("Escolha o plano ideal para divulgar o seu produto com anúncios automáticos. "
+                              "Clique em **Assinar** no plano desejado para abrir uma proposta com a equipe."))
+    v.add_item(c)
+    return v
+
 def PlansPanels(gid=None):
     return [PlanPanel(k, gid) for k, _, _ in TIERS]
 
