@@ -12,7 +12,21 @@ class Bot(discord.Client):
     def __init__(self):
         super().__init__(intents=discord.Intents.default())
         self.tree = app_commands.CommandTree(self)
+    async def load_emojis(self):
+        """Garante os emojis do aplicativo (assets/emojis/*.png) e os disponibiliza em panel.EMOJIS."""
+        try:
+            have = {e.name: e for e in await self.fetch_application_emojis()}
+            for name in panel.EMOJI_NAMES:
+                e = have.get(name)
+                if e is None:
+                    with open(os.path.join(os.path.dirname(__file__), "assets", "emojis", f"{name}.png"), "rb") as f:
+                        e = await self.create_application_emoji(name=name, image=f.read())
+                panel.EMOJIS[name] = discord.PartialEmoji(name=e.name, id=e.id, animated=e.animated)
+        except Exception as e:  # sem emoji o painel continua funcionando
+            logging.warning("emojis do aplicativo indisponíveis: %s", e)
+
     async def setup_hook(self):
+        await self.load_emojis()
         self.add_view(panel.SetupPanel())
         self.add_view(panel.LegacyPanel())
         await self.tree.sync()
