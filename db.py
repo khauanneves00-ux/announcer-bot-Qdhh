@@ -1,4 +1,15 @@
-import os, sqlite3, time
+import os, re, sqlite3, time
+
+def parse_money(text):
+    """'19,90', '19.90', 'R$ 1.234,56' -> centavos (int); None se não houver número."""
+    s = re.sub(r"[^\d.,]", "", str(text))
+    if not re.search(r"\d", s): return None
+    if "," in s: s = s.replace(".", "").replace(",", ".")
+    try: return int(round(float(s) * 100))
+    except ValueError: return None
+
+def brl(cents):
+    return "R$ " + f"{cents / 100:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 PATH = os.environ.get("DB_PATH", "bot.db")
 _c = sqlite3.connect(PATH)
@@ -13,13 +24,25 @@ CREATE TABLE IF NOT EXISTS subs (id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id 
   plan_id INTEGER, expires_at REAL);
 CREATE TABLE IF NOT EXISTS ads (id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id INTEGER, user_id INTEGER, sub_id INTEGER,
   channel_id INTEGER, title TEXT, body TEXT, image TEXT, last_sent REAL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS sales (id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id INTEGER, user_id INTEGER,
+  plan_name TEXT, price_cents INTEGER DEFAULT 0, created_at REAL);
 """)
+if "price_cents" not in [r["name"] for r in _c.execute("PRAGMA table_info(plans)")]:
+    _c.execute("ALTER TABLE plans ADD COLUMN price_cents INTEGER DEFAULT 0")
 if "active" not in [r["name"] for r in _c.execute("PRAGMA table_info(ads)")]:
     _c.execute("ALTER TABLE ads ADD COLUMN active INTEGER DEFAULT 1")
 if _c.execute("PRAGMA user_version").fetchone()[0] < 2:
     # migração única: servidores que ainda usam uma cor padrão antiga (azul ou o primeiro roxo) passam para #9D00FF
     _c.execute("UPDATE guilds SET color=10289407 WHERE color IN (5793266, 10181046)")
     _c.execute("PRAGMA user_version=2")
+if _c.execute("PRAGMA user_version").fetchone()[0] < 3:
+    # migração única: valor numérico dos planos existentes (a partir do texto) e histórico de vendas das assinaturas já criadas
+    for r in _c.execute("SELECT id, price FROM plans WHERE COALESCE(price_cents,0)=0").fetchall():
+        _c.execute("UPDATE plans SET price_cents=? WHERE id=?", (parse_money(r["price"] or "") or 0, r["id"]))
+    _c.execute("""INSERT INTO sales(guild_id,user_id,plan_name,price_cents,created_at)
+                  SELECT s.guild_id, s.user_id, p.name, p.price_cents, s.expires_at - p.duration_days*86400
+                  FROM subs s JOIN plans p ON p.id=s.plan_id""")
+    _c.execute("PRAGMA user_version=3")
 _c.commit()
 
 def q(sql, *a): return _c.execute(sql, a).fetchall()
@@ -45,9 +68,9 @@ def set_allowed(gid, ids):
 # planos
 def plans(gid): return q("SELECT * FROM plans WHERE guild_id=? ORDER BY id", gid)
 def plan(pid): return one("SELECT * FROM plans WHERE id=?", pid)
-def add_plan(gid, name, price, interval, days, max_ads):
-    return run("INSERT INTO plans(guild_id,name,price,interval_min,duration_days,max_ads) VALUES(?,?,?,?,?,?)",
-               gid, name, price, interval, days, max_ads)
+def add_plan(gid, name, price_cents, interval, days, max_ads):
+    return run("INSERT INTO plans(guild_id,name,price,price_cents,interval_min,duration_days,max_ads) VALUES(?,?,?,?,?,?,?)",
+               gid, name, brl(price_cents), price_cents, interval, days, max_ads)
 def del_plan(pid):
     sids = [r["id"] for r in q("SELECT id FROM subs WHERE plan_id=?", pid)]
     for s in sids: run("DELETE FROM ads WHERE sub_id=?", s)
@@ -56,6 +79,8 @@ def del_plan(pid):
 # assinaturas
 def give(gid, uid, pid):
     p = plan(pid)
+    run("INSERT INTO sales(guild_id,user_id,plan_name,price_cents,created_at) VALUES(?,?,?,?,?)",
+        gid, uid, p["name"], p["price_cents"] or 0, time.time())
     return run("INSERT INTO subs(guild_id,user_id,plan_id,expires_at) VALUES(?,?,?,?)",
                gid, uid, pid, time.time() + p["duration_days"] * 86400)
 def active_sub(gid, uid):
@@ -85,3 +110,15 @@ def due_ads():
     run("DELETE FROM ads WHERE sub_id IN (SELECT id FROM subs WHERE expires_at<=?)", now)
     return q("""SELECT a.* FROM ads a JOIN subs s ON s.id=a.sub_id JOIN plans p ON p.id=s.plan_id
                 WHERE a.active=1 AND ? - a.last_sent >= p.interval_min*60""", now)
+
+# análises
+PERIODS = [("Últimas 24 horas", 86400), ("Últimos 7 dias", 7 * 86400), ("Últimos 30 dias", 30 * 86400), ("Total", None)]
+def analytics(gid):
+    now = time.time()
+    out = {"plans": len(plans(gid)), "active_subs": len(active_subs(gid)), "periods": []}
+    for label, secs in PERIODS:
+        since = 0 if secs is None else now - secs
+        r = one("SELECT COUNT(*) n, COALESCE(SUM(price_cents),0) total FROM sales WHERE guild_id=? AND created_at>=?", gid, since)
+        out["periods"].append((label, r["n"], r["total"]))
+    out["unpriced"] = one("SELECT COUNT(*) n FROM plans WHERE guild_id=? AND COALESCE(price_cents,0)=0", gid)["n"]
+    return out
