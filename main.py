@@ -37,7 +37,7 @@ bot = Bot()
 async def painel(i: discord.Interaction):
     if not i.user.guild_permissions.manage_guild:
         return await i.response.send_message("Você precisa de Gerenciar Servidor.", ephemeral=True)
-    await i.response.send_message(panel.Home.TEXT, view=panel.Home(i.user.id, i.guild_id, i.guild), ephemeral=True)
+    await i.response.send_message(view=panel.Home(i.user.id, i.guild_id, i.guild), ephemeral=True)
 
 @bot.tree.command(name="anunciar", description="Gerencie seus anúncios automáticos")
 @app_commands.guild_only()

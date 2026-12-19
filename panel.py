@@ -40,26 +40,20 @@ class Owned(ui.LayoutView):
     async def go(self, i, cls): await i.response.edit_message(view=cls(self.owner, self.gid, i.guild))
 
 class Base(Owned):
-    pass
+    async def home(self, i): await self.go(i, Home)
+    def back_row(self): return ui.ActionRow(btn("Voltar", self.home))
 
-class Home(ui.View):
-    """Mensagem normal (sem Components V2) com um botão por categoria.
-    Cada botão abre a categoria em uma nova mensagem, mantendo este painel."""
-    TEXT = "Configure o sistema de anúncios automáticos por meio deste painel."
-
-    def __init__(self, owner, gid, guild=None):
-        super().__init__(timeout=600)
-        self.owner, self.gid, self.guild = owner, gid, guild
+class Home(Base):
+    """Texto simples (sem contêiner) com um botão por categoria.
+    Cada botão edita esta mesma mensagem; as categorias têm botão Voltar."""
+    def render(self):
+        self.add_item(ui.TextDisplay("Configure o sistema de anúncios automáticos por meio deste painel."))
+        row = ui.ActionRow()
         for label, cls in [("Configurações", Settings), ("Ticket Proposta", Ticket),
                            ("Planos Announcer", Plans), ("Personalização", Custom)]:
-            async def cb(i, cls=cls):
-                await i.response.send_message(view=cls(self.owner, self.gid, i.guild), ephemeral=True)
-            self.add_item(btn(label, cb, discord.ButtonStyle.primary))
-
-    async def interaction_check(self, i):
-        if i.user.id != self.owner:
-            await i.response.send_message("Esse painel é de outra pessoa.", ephemeral=True); return False
-        return True
+            async def cb(i, cls=cls): await self.go(i, cls)
+            row.add_item(btn(label, cb, discord.ButtonStyle.primary))
+        self.add_item(row)
 
 class Settings(Base):
     def render(self):
@@ -76,7 +70,7 @@ class Settings(Base):
         c.add_item(ui.ActionRow(btn("Configurar canais", chans, discord.ButtonStyle.primary),
                                 btn("Desativar anúncios", off, discord.ButtonStyle.danger),
                                 btn("Reativar anúncios", on_, discord.ButtonStyle.success)))
-        self.add_item(c)
+        self.add_item(c); self.add_item(self.back_row())
 
 class Channels(Base):
     def render(self):
@@ -106,7 +100,7 @@ class Ticket(Base):
             await i.response.send_message(f"Tickets irão para **{i.channel.category.name}**.", ephemeral=True)
         c.add_item(ui.ActionRow(btn("Abrir proposta", open_, discord.ButtonStyle.success),
                                 btn("Categoria = deste canal", setcat)))
-        self.add_item(c)
+        self.add_item(c); self.add_item(self.back_row())
 
 class ProposalModal(ui.Modal, title="Nova proposta"):
     text = ui.TextInput(label="Sua proposta", style=discord.TextStyle.paragraph, max_length=1500)
@@ -168,7 +162,7 @@ class Plans(Base):
             c.add_item(ui.TextDisplay("**Clientes ativos**\n" + "\n".join(f"• <@{s['user_id']}> · {s['name']} · expira {fmt_date(s['expires_at'])}" for s in subs)))
             async def revoke(i): await self.go(i, Revoke)
             c.add_item(ui.ActionRow(btn("Revogar assinatura", revoke)))
-        self.add_item(c)
+        self.add_item(c); self.add_item(self.back_row())
 
 class Assign(Base):
     user = None; plan_id = None
@@ -246,6 +240,7 @@ class Custom(Base):
         for it in prev.children: self.add_item(it)
         async def edit(i): await i.response.send_modal(CustomModal(self.gid))
         c.add_item(ui.ActionRow(btn("Editar visual", edit, discord.ButtonStyle.primary)))
+        self.add_item(self.back_row())
 
 # ================= CLIENTE =================
 class AdModal(ui.Modal, title="Novo anúncio"):
