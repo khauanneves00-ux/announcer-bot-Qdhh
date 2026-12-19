@@ -192,7 +192,7 @@ class PlanModal(ui.Modal, title="Criar plano Announcer"):
         if len(db.plans(self.gid)) >= 20:
             return await i.response.send_message("Limite de 20 planos.", ephemeral=True)
         db.add_plan(self.gid, str(self.name), cents, iv, d, m)
-        await i.response.send_message(f"Plano **{self.name}** criado. Reabra Planos Announcer para ver.", ephemeral=True)
+        await i.response.edit_message(view=Plans(i.user.id, self.gid, i.guild))
 
 def plan_text(p):
     return f"**{p['name']}** · {p['price']}\n• Um anúncio a cada {p['interval_min']} min\n• {p['duration_days']} dias · até {p['max_ads']} anúncio(s) ativo(s)"
@@ -205,17 +205,14 @@ class Plans(Base):
         async def create(i): await i.response.send_modal(PlanModal(self.gid))
         async def assign(i): await self.go(i, Assign)
         async def remove(i): await self.go(i, RemovePlan)
+        async def revoke(i): await self.go(i, Revoke)
         c.add_item(ui.Separator())
         async def roles(i): await self.go(i, PlanRoles)
         c.add_item(ui.ActionRow(btn("Cargos dos planos", roles),
                                 btn("Criar plano", create),
                                 btn("Liberar para cliente", assign),
-                                btn("Remover plano", remove)))
-        subs = db.active_subs(self.gid)[:10]
-        if subs:
-            c.add_item(ui.TextDisplay("**Clientes ativos**\n" + "\n".join(f"• <@{s['user_id']}> · {s['name']} · expira {fmt_date(s['expires_at'])}" for s in subs)))
-            async def revoke(i): await self.go(i, Revoke)
-            c.add_item(ui.ActionRow(btn("Revogar assinatura", revoke)))
+                                btn("Remover plano", remove),
+                                btn("Revogar assinatura", revoke)))
         self.add_item(c); self.add_item(self.back_row())
 
 class PlanRoles(Base):
