@@ -406,11 +406,21 @@ def _public_panel(gid, title, text, buttons):
     v.add_item(c)
     return v
 
+async def faq(i: discord.Interaction):
+    text = ("**Como funciona?**\nVocê contrata um plano, cadastra seu anúncio e o bot o publica sozinho no canal escolhido, "
+            "no intervalo do plano.\n\n"
+            "**Como contrato?**\nClique em **Contratar plano**, escolha o plano e abra uma proposta. A equipe libera o plano para você.\n\n"
+            "**Como cadastro meu anúncio?**\nDepois de liberado, use **Cadastrar anúncios** no painel de anúncios.\n\n"
+            "**Como altero ou removo um anúncio?**\nUse **Configurar anúncios**.")
+    v, _ = _simple(i.guild_id, "Dúvidas", text)
+    await i.response.send_message(view=v, ephemeral=True)
+
 def PlansPanel(gid=None):
     """Embed 1 (persistente): contratar planos."""
     return _public_panel(gid, "Planos Announcer",
         "Veja os planos disponíveis e abra uma proposta para contratar o seu.",
-        [("Contratar plano", "announcer:hire", hire)])
+        [("Contratar plano", "announcer:hire", hire),
+         ("Dúvidas", "announcer:faq", faq)])
 
 def AdsPanel(gid=None):
     """Embed 2 (persistente): cadastrar e configurar anúncios."""
