@@ -326,3 +326,54 @@ class ClientRemove(Owned):
         self.add_item(c)
         async def back(i): await self.go(i, Client)
         self.add_item(ui.ActionRow(btn("Voltar", back)))
+
+# ================= PAINEL PÚBLICO DOS ASSINANTES (/setup announcer) =================
+DEFAULT_COLOR = 10289407
+
+def _simple(gid, title, text):
+    v = ui.LayoutView(timeout=300)
+    c = ui.Container(accent_colour=discord.Colour(db.guild(gid)["color"]))
+    c.add_item(ui.TextDisplay(f"## {title}")); c.add_item(ui.Separator()); c.add_item(ui.TextDisplay(text))
+    v.add_item(c)
+    return v, c
+
+async def sub_status(i: discord.Interaction):
+    sub = db.active_sub(i.guild_id, i.user.id)
+    if sub:
+        used = len(db.ads_of(i.guild_id, i.user.id))
+        text = (f"**Plano:** {sub['name']}\\n• **Expira:** {fmt_date(sub['expires_at'])}\\n"
+                f"• **Anúncios:** {used}/{sub['max_ads']}\\n• **Publicação:** a cada {sub['interval_min']} min")
+    else:
+        text = "Você não tem uma assinatura ativa. Use **Contratar plano** para ver os planos e abrir uma proposta."
+    v, _ = _simple(i.guild_id, "Minha assinatura", text)
+    await i.response.send_message(view=v, ephemeral=True)
+
+async def my_ads(i: discord.Interaction):
+    await i.response.send_message(view=Client(i.user.id, i.guild_id, i.guild), ephemeral=True)
+
+async def hire(i: discord.Interaction):
+    ps = db.plans(i.guild_id)
+    text = "\\n\\n".join(plan_text(p) for p in ps) if ps else "Nenhum plano disponível no momento."
+    v, c = _simple(i.guild_id, "Planos Announcer", text)
+    async def prop(j): await j.response.send_modal(ProposalModal(j.guild_id))
+    c.add_item(ui.Separator())
+    c.add_item(ui.ActionRow(btn("Abrir proposta", prop)))
+    await i.response.send_message(view=v, ephemeral=True)
+
+class SetupPanel(ui.LayoutView):
+    """Painel público e persistente: sobrevive a reinícios (custom_id fixos, sem timeout)."""
+    def __init__(self, gid=None):
+        super().__init__(timeout=None)
+        color = db.guild(gid)["color"] if gid else DEFAULT_COLOR
+        c = ui.Container(accent_colour=discord.Colour(color))
+        c.add_item(ui.TextDisplay("## Announcer"))
+        c.add_item(ui.TextDisplay("Divulgue seu produto com anúncios automáticos. Gerencie sua assinatura e seus anúncios por este painel."))
+        c.add_item(ui.Separator())
+        row = ui.ActionRow()
+        for label, cid, cb in [("Minha assinatura", "announcer:sub", sub_status),
+                               ("Meus anúncios", "announcer:ads", my_ads),
+                               ("Contratar plano", "announcer:hire", hire)]:
+            b = ui.Button(label=label, style=discord.ButtonStyle.secondary, custom_id=cid)
+            b.callback = cb; row.add_item(b)
+        c.add_item(row)
+        self.add_item(c)
