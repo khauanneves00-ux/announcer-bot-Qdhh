@@ -80,9 +80,9 @@ def deal_view(d, stage, mention=None):
         c.add_item(ui.Separator())
         c.add_item(ui.ActionRow(DealButton("setvalue", d["id"], "Definir valor"), DealButton("cancel", d["id"], "Cancelar")))
     elif stage == "check":
-        c.add_item(ui.TextDisplay("## Valor configurado"))
+        c.add_item(ui.TextDisplay("## Confirmar Valor"))
         c.add_item(ui.Separator())
-        c.add_item(ui.TextDisplay(f"Anúncio: **{d['ad_title']}**\n## {db.brl(d['value_cents'])}"))
+        c.add_item(ui.TextDisplay(f"> O valor inserido foi **{db.brl(d['value_cents'])}**, caso o valor esteja correto deseja continuar?"))
         c.add_item(ui.Separator())
         c.add_item(ui.ActionRow(DealButton("confirmvalue", d["id"], "Confirmar valor"), DealButton("editvalue", d["id"], "Editar")))
     else:
@@ -91,6 +91,14 @@ def deal_view(d, stage, mention=None):
         c.add_item(ui.TextDisplay(f"**Anúncio:** {d['ad_title']}\n**Dono do anúncio:** <@{d['seller_id']}>\n**Proposta de:** <@{d['buyer_id']}>\n**Valor:** {db.brl(d['value_cents'])}"))
         c.add_item(ui.Separator())
         c.add_item(ui.ActionRow(DealButton("ok", d["id"], "Confirmar"), DealButton("no", d["id"], "Cancelar")))
+    v.add_item(c)
+    return v
+
+def notice(gid, title, text):
+    """Aviso do ticket da proposta: embed (contêiner) com título e descrição."""
+    v = ui.LayoutView(timeout=None)
+    c = ui.Container(accent_colour=discord.Colour(db.guild(gid)["color"]))
+    c.add_item(ui.TextDisplay(f"## {title}")); c.add_item(ui.Separator()); c.add_item(ui.TextDisplay(text))
     v.add_item(c)
     return v
 
@@ -142,7 +150,7 @@ class ValueModal(ui.Modal, title="Valor da proposta"):
 async def drop_deal(i, d, text):
     """Cancela a proposta e apaga o canal do ticket."""
     db.set_deal(d["id"], status="cancelled")
-    await i.response.send_message(text)
+    await i.response.send_message(view=notice(d["guild_id"], "Proposta cancelada", text))
     await asyncio.sleep(3)
     try: await i.channel.delete(reason="Proposta cancelada")
     except discord.HTTPException: pass
@@ -168,7 +176,7 @@ class DealButton(ui.DynamicItem[ui.Button], template=r"announcer:deal:(?P<act>[a
         if self.act in ("setvalue", "editvalue"):
             return await i.response.send_modal(ValueModal(d))
         if self.act == "cancel":
-            return await drop_deal(i, d, "Solicitação cancelada. O canal será apagado.")
+            return await drop_deal(i, d, "A solicitação foi cancelada. O canal será apagado.")
         if self.act == "no":
             return await drop_deal(i, d, f"{i.user.mention} cancelou a proposta. O canal será apagado.")
         if self.act == "confirmvalue":
@@ -179,15 +187,17 @@ class DealButton(ui.DynamicItem[ui.Button], template=r"announcer:deal:(?P<act>[a
             except discord.HTTPException:
                 return await i.response.send_message("Não consegui adicionar o dono do anúncio ao ticket (o bot precisa de Gerenciar Canais e Gerenciar Cargos).", ephemeral=True)
             db.set_deal(d["id"], status="summary")
-            await i.response.send_message(f"{seller.mention} foi adicionado(a) ao ticket, vocês podem conversar sobre a proposta.",
+            await i.response.send_message(view=notice(d["guild_id"], "Participante adicionado", f"{seller.mention} foi adicionado(a) ao ticket, vocês podem conversar sobre a proposta."),
                                           allowed_mentions=discord.AllowedMentions(users=[seller]))
             return await i.followup.send(view=deal_view(db.deal(d["id"]), "summary"))
         # ok: cada pessoa confirma uma vez
         done = [x for x in d["confirmed"].split(",") if x]
         if str(i.user.id) in done:
             return await i.response.send_message("Você já confirmou essa proposta.", ephemeral=True)
-        db.set_deal(d["id"], confirmed=",".join(done + [str(i.user.id)]))
-        await i.response.send_message(f"{i.user.mention} confirmou a proposta", allowed_mentions=discord.AllowedMentions.none())
+        done.append(str(i.user.id))
+        db.set_deal(d["id"], confirmed=",".join(done))
+        await i.response.send_message(view=notice(d["guild_id"], f"Confirmação {len(done)}/2", f"{i.user.mention} confirmou a proposta"),
+                                      allowed_mentions=discord.AllowedMentions.none())
 
 def btn(label, cb, style=discord.ButtonStyle.secondary, emoji=None, disabled=False):
     b = ui.Button(label=label, style=style, emoji=emoji, disabled=disabled); b.callback = cb; return b
