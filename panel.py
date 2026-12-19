@@ -426,38 +426,41 @@ async def hire(i: discord.Interaction):
     v.add_item(c)
     await i.response.send_message(view=v, ephemeral=True)
 
-def _panel(gid, title, text, buttons):
+def _panel(gid, title, intro, sections):
+    """Painel persistente: título e introdução, depois uma seção por botão
+    (descrição ao lado do botão), separadas por linhas."""
     v = ui.LayoutView(timeout=None)
     c = ui.Container(accent_colour=discord.Colour(db.guild(gid)["color"] if gid else DEFAULT_COLOR))
     c.add_item(ui.TextDisplay(f"## {title}"))
-    c.add_item(ui.TextDisplay(text))
-    c.add_item(ui.Separator())
-    row = ui.ActionRow()
-    for label, cid, cb in buttons:
+    c.add_item(ui.TextDisplay(intro))
+    for label, cid, cb, desc in sections:
+        c.add_item(ui.Separator())
         b = ui.Button(label=label, style=discord.ButtonStyle.secondary, custom_id=cid)
-        b.callback = cb; row.add_item(b)
-    c.add_item(row)
+        b.callback = cb
+        c.add_item(ui.Section(desc, accessory=b))
     v.add_item(c)
     return v
 
 def InfoPanel(gid=None):
-    """Painel 1 (persistente): o que é o Announcer, com Planos e FAQ."""
+    """Painel 1: o que é o Announcer, com seções de Planos e FAQ."""
     return _panel(gid, "Announcer",
         "O **Announcer** divulga o seu produto automaticamente.\n"
         "• Você assina um plano e cadastra o seu anúncio.\n"
         "• O bot publica o anúncio sozinho no canal escolhido, no intervalo do plano.\n"
-        "• Você acompanha, altera e remove seus anúncios quando quiser.\n\n"
-        "Veja os planos disponíveis ou tire suas dúvidas nos botões abaixo.",
-        [("Planos Announcer", "announcer:hire", hire), ("Dúvidas (FAQ)", "announcer:faq", faq)])
+        "• Você acompanha, altera e remove seus anúncios quando quiser.",
+        [("Planos Announcer", "announcer:hire", hire,
+          "**Planos Announcer**\nVeja os planos Basic, Plus e Premium e assine o seu."),
+         ("Dúvidas (FAQ)", "announcer:faq", faq,
+          "**Dúvidas (FAQ)**\nEntenda como funcionam os planos e os anúncios.")])
 
 def ManagePanel(gid=None):
-    """Painel 2 (persistente): cadastrar e configurar announcers."""
+    """Painel 2: cadastrar e configurar announcers, cada um com sua descrição."""
     return _panel(gid, "Configurar Announcers",
-        "Gerencie os seus anúncios.\n"
-        "• **Cadastrar Announcers:** crie um novo anúncio (precisa de um plano ativo).\n"
-        "• **Configurar Announcers:** veja, crie e remova os anúncios que você já tem.",
-        [("Cadastrar Announcers", "announcer:register", register),
-         ("Configurar Announcers", "announcer:ads", my_ads)])
+        "Gerencie os seus anúncios por aqui.",
+        [("Cadastrar Announcers", "announcer:register", register,
+          "**Cadastrar Announcers**\nCrie um novo anúncio (precisa de um plano ativo)."),
+         ("Configurar Announcers", "announcer:ads", my_ads,
+          "**Configurar Announcers**\nVeja, crie e remova os anúncios que você já tem.")])
 
 class LegacyPanel(ui.LayoutView):
     """Atende os botões de painéis enviados em versões anteriores (custom_id antigos)."""
