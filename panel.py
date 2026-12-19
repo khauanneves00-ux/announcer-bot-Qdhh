@@ -252,7 +252,7 @@ class Revoke(Base):
 class CustomModal(ui.Modal, title="Personalizar anúncios"):
     def __init__(self, gid):
         super().__init__(); self.gid = gid; g = db.guild(gid)
-        self.col = ui.TextInput(label="Cor (hex, ex: #2CFF05)", default=f"#{g['color']:06X}", max_length=7)
+        self.col = ui.TextInput(label="Cor (hex, ex: #9D00FF)", default=f"#{g['color']:06X}", max_length=7)
         self.foot = ui.TextInput(label="Rodapé dos anúncios (opcional)", default=g["footer"], required=False, max_length=100)
         self.add_item(self.col); self.add_item(self.foot)
     async def on_submit(self, i):
@@ -331,7 +331,7 @@ class ClientRemove(Owned):
         self.add_item(ui.ActionRow(btn("Voltar", back)))
 
 # ================= PAINEL PÚBLICO DOS ASSINANTES (/setup announcer) =================
-DEFAULT_COLOR = 2948869
+DEFAULT_COLOR = 10289407  # roxo #9D00FF
 
 def _simple(gid, title, text):
     v = ui.LayoutView(timeout=300)

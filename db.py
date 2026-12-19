@@ -15,7 +15,7 @@ PATH = os.environ.get("DB_PATH", "bot.db")
 _c = sqlite3.connect(PATH)
 _c.row_factory = sqlite3.Row
 _c.executescript("""
-CREATE TABLE IF NOT EXISTS guilds (guild_id INTEGER PRIMARY KEY, color INTEGER DEFAULT 2948869,
+CREATE TABLE IF NOT EXISTS guilds (guild_id INTEGER PRIMARY KEY, color INTEGER DEFAULT 10289407,
   footer TEXT DEFAULT '', ticket_category INTEGER);
 CREATE TABLE IF NOT EXISTS channels (guild_id INTEGER, channel_id INTEGER, PRIMARY KEY(guild_id, channel_id));
 CREATE TABLE IF NOT EXISTS plans (id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id INTEGER, name TEXT, price TEXT,
@@ -47,6 +47,10 @@ if _c.execute("PRAGMA user_version").fetchone()[0] < 4:
     # migração única: cores padrão antigas (azul, roxos) passam para o verde neon #2CFF05
     _c.execute("UPDATE guilds SET color=2948869 WHERE color IN (5793266, 10181046, 10289407)")
     _c.execute("PRAGMA user_version=4")
+if _c.execute("PRAGMA user_version").fetchone()[0] < 5:
+    # migração única: a cor padrão volta a ser o roxo #9D00FF
+    _c.execute("UPDATE guilds SET color=10289407 WHERE color=2948869")
+    _c.execute("PRAGMA user_version=5")
 _c.commit()
 
 def q(sql, *a): return _c.execute(sql, a).fetchall()
@@ -56,7 +60,7 @@ def run(sql, *a):
 
 # guild
 def guild(gid):
-    _c.execute("INSERT OR IGNORE INTO guilds(guild_id, color) VALUES(?, 2948869)", (gid,)); _c.commit()
+    _c.execute("INSERT OR IGNORE INTO guilds(guild_id, color) VALUES(?, 10289407)", (gid,)); _c.commit()
     return one("SELECT * FROM guilds WHERE guild_id=?", gid)
 def set_guild(gid, **kw):
     assert set(kw) <= {"color", "footer", "ticket_category"}
