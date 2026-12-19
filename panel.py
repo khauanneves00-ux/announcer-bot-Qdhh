@@ -8,6 +8,29 @@ EMOJIS = {}  # preenchido no início do bot (main.Bot.load_emojis)
 
 def fmt_date(ts): return f"<t:{int(ts)}:R>"
 
+async def give_role(guild, uid, role_id):
+    """Dá o cargo do plano. Devolve None se deu certo ou uma frase explicando o problema."""
+    if not role_id: return None
+    role = guild.get_role(role_id)
+    if not role: return "O cargo configurado para esse plano não existe mais."
+    try:
+        member = guild.get_member(uid) or await guild.fetch_member(uid)
+        await member.add_roles(role, reason="Plano Announcer")
+    except discord.NotFound: return "A pessoa não está no servidor, então não recebeu o cargo."
+    except discord.Forbidden: return "Não consegui dar o cargo: preciso de Gerenciar Cargos e do meu cargo acima do cargo do plano."
+    except discord.HTTPException: return "Não consegui dar o cargo (erro do Discord)."
+    return None
+
+async def take_role(guild, uid, role_id):
+    """Tira o cargo do plano, a menos que a pessoa ainda tenha outra assinatura ativa com o mesmo cargo."""
+    if not role_id or db.has_active_role(guild.id, uid, role_id): return
+    role = guild.get_role(role_id)
+    if not role: return
+    try:
+        member = guild.get_member(uid) or await guild.fetch_member(uid)
+        await member.remove_roles(role, reason="Plano Announcer expirado ou removido")
+    except discord.HTTPException: pass
+
 def announcement(ad) -> ui.LayoutView:
     """Anúncio de cliente enviado automaticamente (Components V2)."""
     g = db.guild(ad["guild_id"])
@@ -183,7 +206,9 @@ class Plans(Base):
         async def assign(i): await self.go(i, Assign)
         async def remove(i): await self.go(i, RemovePlan)
         c.add_item(ui.Separator())
-        c.add_item(ui.ActionRow(btn("Criar plano", create),
+        async def tiers(i): await self.go(i, PlanTiers)
+        c.add_item(ui.ActionRow(btn("Basic, Plus e Premium", tiers),
+                                btn("Criar plano", create),
                                 btn("Liberar para cliente", assign),
                                 btn("Remover plano", remove)))
         subs = db.active_subs(self.gid)[:10]
@@ -192,6 +217,68 @@ class Plans(Base):
             async def revoke(i): await self.go(i, Revoke)
             c.add_item(ui.ActionRow(btn("Revogar assinatura", revoke)))
         self.add_item(c); self.add_item(self.back_row())
+
+class TierModal(ui.Modal):
+    """Cria ou edita o plano Basic, Plus ou Premium."""
+    def __init__(self, gid, key, label):
+        super().__init__(title=f"Plano {label}")
+        self.gid, self.key, self.label = gid, key, label
+        p = db.tier_plan(gid, key)
+        self.price = ui.TextInput(label="Valor da assinatura em R$ (ex: 19,90)", max_length=12,
+                                  default=f"{p['price_cents'] / 100:.2f}".replace(".", ",") if p else "")
+        self.days = ui.TextInput(label="Duração da assinatura (dias)", max_length=4, default=str(p["duration_days"]) if p else "30")
+        self.interval = ui.TextInput(label="Intervalo entre anúncios (minutos)", max_length=5, default=str(p["interval_min"]) if p else "60")
+        self.max_ads = ui.TextInput(label="Máximo de anúncios ativos", max_length=3, default=str(p["max_ads"]) if p else "1")
+        for it in (self.price, self.days, self.interval, self.max_ads): self.add_item(it)
+    async def on_submit(self, i):
+        try:
+            d, iv, m = int(str(self.days)), int(str(self.interval)), int(str(self.max_ads))
+            assert d >= 1 and iv >= 1 and m >= 1
+        except (ValueError, AssertionError):
+            return await i.response.send_message("Duração, intervalo e máximo precisam ser números maiores que 0.", ephemeral=True)
+        cents = db.parse_money(str(self.price))
+        if cents is None or cents < 0:
+            return await i.response.send_message("Valor inválido. Use um número, por exemplo 19,90.", ephemeral=True)
+        db.save_tier_plan(self.gid, self.key, self.label, cents, iv, d, m)
+        await i.response.edit_message(view=PlanTiers(i.user.id, self.gid, i.guild))
+
+class PlanTiers(Base):
+    def render(self):
+        c = self.container("Planos Basic, Plus e Premium", "Crie e edite cada plano: valor, duração da assinatura, intervalo entre anúncios, máximo de anúncios e o cargo que a pessoa recebe.")
+        for key, label, _ in TIERS:
+            p = db.tier_plan(self.gid, key); role = db.tier_role(self.gid, key)
+            c.add_item(ui.Separator())
+            info = (f"• **Valor:** {p['price']}\n• **Duração:** {p['duration_days']} dias\n"
+                    f"• **Anúncios:** até {p['max_ads']}, um a cada {p['interval_min']} min" if p else "Ainda não criado.")
+            c.add_item(ui.TextDisplay(f"### {label}\n{info}\n• **Cargo:** " + (f"<@&{role}>" if role else "não definido")))
+        row = ui.ActionRow()
+        for key, label, _ in TIERS:
+            async def cb(i, key=key, label=label): await i.response.send_modal(TierModal(self.gid, key, label))
+            row.add_item(btn(("Editar " if db.tier_plan(self.gid, key) else "Criar ") + label, cb))
+        c.add_item(ui.Separator()); c.add_item(row)
+        async def roles(i): await self.go(i, TierRoles)
+        c.add_item(ui.ActionRow(btn("Cargos dos planos", roles)))
+        self.add_item(c)
+        async def back(i): await self.go(i, Plans)
+        self.add_item(ui.ActionRow(btn("Voltar", back)))
+
+class TierRoles(Base):
+    def render(self):
+        c = self.container("Cargos dos planos", "Escolha o cargo de cada plano. A pessoa recebe o cargo quando o plano é liberado e o perde quando a assinatura expira ou é revogada. Meu cargo precisa estar acima desses cargos.")
+        for key, label, _ in TIERS:
+            role = self.bot_guild.get_role(db.tier_role(self.gid, key) or 0)
+            sel = ui.RoleSelect(placeholder=f"Cargo do plano {label}", min_values=0, max_values=1,
+                                default_values=[role] if role else [])
+            async def cb(i, key=key, sel=sel):
+                r = sel.values[0] if sel.values else None
+                if r and (r.is_default() or r.managed or r >= i.guild.me.top_role):
+                    return await i.response.send_message("Não consigo dar esse cargo: escolha um cargo abaixo do meu cargo (que não seja @everyone nem de integração).", ephemeral=True)
+                db.set_tier_role(self.gid, key, r.id if r else None); await self.go(i, TierRoles)
+            sel.callback = cb
+            c.add_item(ui.Separator()); c.add_item(ui.TextDisplay(f"**{label}**")); c.add_item(ui.ActionRow(sel))
+        self.add_item(c)
+        async def back(i): await self.go(i, PlanTiers)
+        self.add_item(ui.ActionRow(btn("Voltar", back)))
 
 class Assign(Base):
     user = None; plan_id = None
@@ -211,7 +298,9 @@ class Assign(Base):
                 if self.user.bot:
                     return await i.response.send_message("Escolha uma pessoa, não um bot.", ephemeral=True)
                 db.give(self.gid, self.user.id, self.plan_id)
-                await i.response.send_message(f"Plano liberado para {self.user.mention}. Ele já pode usar `/anunciar`.", ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+                p = db.plan(self.plan_id)
+                err = await give_role(i.guild, self.user.id, db.tier_role(self.gid, db.tier_of(p["name"])))
+                await i.response.send_message(f"Plano liberado para {self.user.mention}. Ele já pode usar `/anunciar`." + (f"\n{err}" if err else ""), ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
             c.add_item(ui.ActionRow(us)); c.add_item(ui.ActionRow(ps_sel))
             c.add_item(ui.ActionRow(btn("Confirmar", ok)))
         self.add_item(c)
@@ -226,7 +315,9 @@ class RemovePlan(Base):
             sel = ui.Select(placeholder="Plano a remover", options=[discord.SelectOption(label=p["name"], value=str(p["id"])) for p in ps])
             async def cb(i):
                 p = db.plan(int(sel.values[0]))
-                if p and p["guild_id"] == self.gid: db.del_plan(p["id"])
+                if p and p["guild_id"] == self.gid:
+                    subs = db.plan_subs(p["id"]); db.del_plan(p["id"])
+                    for s_ in subs: await take_role(i.guild, s_["user_id"], s_["role_id"])
                 await self.go(i, Plans)
             sel.callback = cb; c.add_item(ui.ActionRow(sel))
         self.add_item(c)
@@ -241,7 +332,9 @@ class Revoke(Base):
             names = {s["id"]: s for s in subs}
             sel = ui.Select(placeholder="Assinatura", options=[discord.SelectOption(label=f"{s['name']} · id {s['user_id']}", value=str(s["id"])) for s in subs])
             async def cb(i):
-                if int(sel.values[0]) in names: db.revoke(int(sel.values[0]))
+                if int(sel.values[0]) in names:
+                    s_ = db.revoke(int(sel.values[0]))
+                    if s_: await take_role(i.guild, s_["user_id"], s_["role_id"])
                 await self.go(i, Plans)
             sel.callback = cb; c.add_item(ui.ActionRow(sel))
         self.add_item(c)

@@ -24,11 +24,14 @@ CREATE TABLE IF NOT EXISTS subs (id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id 
   plan_id INTEGER, expires_at REAL);
 CREATE TABLE IF NOT EXISTS ads (id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id INTEGER, user_id INTEGER, sub_id INTEGER,
   channel_id INTEGER, title TEXT, body TEXT, image TEXT, last_sent REAL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS tier_roles (guild_id INTEGER, tier TEXT, role_id INTEGER, PRIMARY KEY(guild_id, tier));
 CREATE TABLE IF NOT EXISTS sales (id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id INTEGER, user_id INTEGER,
   plan_name TEXT, price_cents INTEGER DEFAULT 0, created_at REAL);
 """)
 if "price_cents" not in [r["name"] for r in _c.execute("PRAGMA table_info(plans)")]:
     _c.execute("ALTER TABLE plans ADD COLUMN price_cents INTEGER DEFAULT 0")
+if "role_id" not in [r["name"] for r in _c.execute("PRAGMA table_info(subs)")]:
+    _c.execute("ALTER TABLE subs ADD COLUMN role_id INTEGER")  # cargo dado ao liberar o plano
 if "active" not in [r["name"] for r in _c.execute("PRAGMA table_info(ads)")]:
     _c.execute("ALTER TABLE ads ADD COLUMN active INTEGER DEFAULT 1")
 if _c.execute("PRAGMA user_version").fetchone()[0] < 2:
@@ -79,6 +82,25 @@ def plan(pid): return one("SELECT * FROM plans WHERE id=?", pid)
 def add_plan(gid, name, price_cents, interval, days, max_ads):
     return run("INSERT INTO plans(guild_id,name,price,price_cents,interval_min,duration_days,max_ads) VALUES(?,?,?,?,?,?,?)",
                gid, name, brl(price_cents), price_cents, interval, days, max_ads)
+TIERS = ("basic", "plus", "premium")
+def tier_of(name):
+    n = (name or "").lower()
+    return next((t for t in TIERS if t in n), None)
+def tier_plan(gid, tier): return next((p for p in plans(gid) if tier_of(p["name"]) == tier), None)
+def save_tier_plan(gid, tier, label, price_cents, interval, days, max_ads):
+    """Cria ou atualiza o plano Basic, Plus ou Premium do servidor."""
+    p = tier_plan(gid, tier)
+    if not p: return add_plan(gid, label, price_cents, interval, days, max_ads)
+    run("UPDATE plans SET price=?, price_cents=?, interval_min=?, duration_days=?, max_ads=? WHERE id=?",
+        brl(price_cents), price_cents, interval, days, max_ads, p["id"])
+    return p["id"]
+def tier_role(gid, tier):
+    r = one("SELECT role_id FROM tier_roles WHERE guild_id=? AND tier=?", gid, tier)
+    return r["role_id"] if r else None
+def set_tier_role(gid, tier, role_id):
+    if role_id: run("INSERT OR REPLACE INTO tier_roles(guild_id,tier,role_id) VALUES(?,?,?)", gid, tier, role_id)
+    else: run("DELETE FROM tier_roles WHERE guild_id=? AND tier=?", gid, tier)
+def plan_subs(pid): return q("SELECT * FROM subs WHERE plan_id=?", pid)
 def del_plan(pid):
     sids = [r["id"] for r in q("SELECT id FROM subs WHERE plan_id=?", pid)]
     for s in sids: run("DELETE FROM ads WHERE sub_id=?", s)
@@ -89,8 +111,8 @@ def give(gid, uid, pid):
     p = plan(pid)
     run("INSERT INTO sales(guild_id,user_id,plan_name,price_cents,created_at) VALUES(?,?,?,?,?)",
         gid, uid, p["name"], p["price_cents"] or 0, time.time())
-    return run("INSERT INTO subs(guild_id,user_id,plan_id,expires_at) VALUES(?,?,?,?)",
-               gid, uid, pid, time.time() + p["duration_days"] * 86400)
+    return run("INSERT INTO subs(guild_id,user_id,plan_id,expires_at,role_id) VALUES(?,?,?,?,?)",
+               gid, uid, pid, time.time() + p["duration_days"] * 86400, tier_role(gid, tier_of(p["name"])))
 def active_sub(gid, uid):
     return one("""SELECT s.*, p.name, p.interval_min, p.max_ads FROM subs s JOIN plans p ON p.id=s.plan_id
                   WHERE s.guild_id=? AND s.user_id=? AND s.expires_at>? ORDER BY s.expires_at DESC LIMIT 1""",
@@ -99,7 +121,14 @@ def active_subs(gid):
     return q("""SELECT s.*, p.name FROM subs s JOIN plans p ON p.id=s.plan_id
                 WHERE s.guild_id=? AND s.expires_at>? ORDER BY s.expires_at""", gid, time.time())
 def revoke(sid):
+    s = one("SELECT * FROM subs WHERE id=?", sid)
     run("DELETE FROM ads WHERE sub_id=?", sid); run("DELETE FROM subs WHERE id=?", sid)
+    return s
+def has_active_role(gid, uid, role_id):
+    return one("SELECT 1 FROM subs WHERE guild_id=? AND user_id=? AND role_id=? AND expires_at>?",
+               gid, uid, role_id, time.time()) is not None
+def expired_role_subs(): return q("SELECT * FROM subs WHERE role_id IS NOT NULL AND expires_at<=?", time.time())
+def clear_sub_role(sid): run("UPDATE subs SET role_id=NULL WHERE id=?", sid)
 
 # anúncios
 def ads_of(gid, uid): return q("SELECT * FROM ads WHERE guild_id=? AND user_id=? ORDER BY id", gid, uid)
