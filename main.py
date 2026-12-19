@@ -84,6 +84,7 @@ bot.tree.add_command(setup)
 @bot.tree.command(name="anunciar", description="Gerencie seus anúncios automáticos")
 @app_commands.guild_only()
 async def anunciar(i: discord.Interaction):
+    if not db.active_sub(i.guild_id, i.user.id): return await panel.no_plan(i)
     await i.response.send_message(view=panel.Client(i.user.id, i.guild_id, i.guild), ephemeral=True)
 
 @bot.event
