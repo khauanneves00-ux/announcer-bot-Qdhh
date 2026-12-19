@@ -415,14 +415,11 @@ async def hire(i: discord.Interaction):
     v = ui.LayoutView(timeout=300)
     c = ui.Container(accent_colour=discord.Colour(db.guild(i.guild_id)["color"]))
     c.add_item(ui.TextDisplay("## Planos Announcer"))
-    row = ui.ActionRow()
     for key, label, tagline in TIERS:
         p = find_plan(i.guild_id, key)
         c.add_item(ui.Separator())
         c.add_item(ui.TextDisplay(f"### Plano {label}\n{tagline}\n\n" + (plan_text(p) if p else "Plano ainda não configurado pela equipe.")))
-        row.add_item(btn(f"Assinar {label}", subscribe_cb(key), disabled=p is None))
-    c.add_item(ui.Separator())
-    c.add_item(row)
+        c.add_item(ui.ActionRow(btn(f"Assinar {label}", subscribe_cb(key), disabled=p is None)))
     v.add_item(c)
     await i.response.send_message(view=v, ephemeral=True)
 
