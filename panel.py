@@ -32,28 +32,26 @@ async def take_role(guild, uid, role_id):
     except discord.HTTPException: pass
 
 def announcement(ad) -> ui.LayoutView:
-    """Anúncio de cliente enviado automaticamente (Components V2):
-    foto, título, descrição, valor e o botão Abrir Proposta."""
+    """Anúncio de cliente enviado automaticamente: mensagem normal (sem embed/contêiner) com
+    componentes V2: foto, separador, título, descrição, valor, separador, rodapé e o botão Abrir Proposta."""
     g = db.guild(ad["guild_id"])
     v = ui.LayoutView(timeout=None)
-    c = ui.Container(accent_colour=discord.Colour(g["color"]))
     if ad["image"]:
-        c.add_item(ui.MediaGallery(discord.MediaGalleryItem(ad["image"])))
-        c.add_item(ui.Separator())
-    c.add_item(ui.TextDisplay(f"## {ad['title']}"))
-    c.add_item(ui.TextDisplay(ad["body"]))
+        v.add_item(ui.MediaGallery(discord.MediaGalleryItem(ad["image"])))
+        v.add_item(ui.Separator())
+    v.add_item(ui.TextDisplay(f"## {ad['title']}"))
+    v.add_item(ui.TextDisplay(ad["body"]))
     price, disc = ad["price_cents"], ad["discount_cents"]
     if price:
         if disc and disc < price:
-            c.add_item(ui.TextDisplay(f"-# ~~{db.brl(price)}~~ · {round((price - disc) * 100 / price)}% OFF\n## {db.brl(disc)}"))
+            v.add_item(ui.TextDisplay(f"-# ~~{db.brl(price)}~~ · {round((price - disc) * 100 / price)}% OFF\n## {db.brl(disc)}"))
         else:
-            c.add_item(ui.TextDisplay(f"## {db.brl(price)}"))
-    c.add_item(ui.Separator())
+            v.add_item(ui.TextDisplay(f"## {db.brl(price)}"))
+    v.add_item(ui.Separator())
     foot = f"-# Anunciado por <@{ad['user_id']}>" + (f" · {g['footer']}" if g["footer"] else "")
-    c.add_item(ui.TextDisplay(foot))
+    v.add_item(ui.TextDisplay(foot))
     if ad["id"] is not None:
-        c.add_item(ui.ActionRow(ProposalButton(ad["id"])))
-    v.add_item(c)
+        v.add_item(ui.ActionRow(ProposalButton(ad["id"])))
     return v
 
 class ProposalButton(ui.DynamicItem[ui.Button], template=r"announcer:proposal:(?P<id>[0-9]+)"):
