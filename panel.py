@@ -382,36 +382,13 @@ async def register(i: discord.Interaction):
 async def my_ads(i: discord.Interaction):
     await i.response.send_message(view=Client(i.user.id, i.guild_id, i.guild), ephemeral=True)
 
-async def hire(i: discord.Interaction):
-    ps = db.plans(i.guild_id)
-    text = "\n\n".join(plan_text(p) for p in ps) if ps else "Nenhum plano disponível no momento."
-    v, c = _simple(i.guild_id, "Planos Announcer", text)
-    async def prop(j): await j.response.send_modal(ProposalModal(j.guild_id))
-    c.add_item(ui.Separator())
-    c.add_item(ui.ActionRow(btn("Abrir proposta", prop)))
-    await i.response.send_message(view=v, ephemeral=True)
-
-def _public_panel(gid, title, text, buttons):
-    v = ui.LayoutView(timeout=None)
-    color = db.guild(gid)["color"] if gid else DEFAULT_COLOR
-    c = ui.Container(accent_colour=discord.Colour(color))
-    c.add_item(ui.TextDisplay(f"## {title}"))
-    c.add_item(ui.TextDisplay(text))
-    c.add_item(ui.Separator())
-    row = ui.ActionRow()
-    for label, cid, cb in buttons:
-        b = ui.Button(label=label, style=discord.ButtonStyle.secondary, custom_id=cid)
-        b.callback = cb; row.add_item(b)
-    c.add_item(row)
-    v.add_item(c)
-    return v
-
 async def faq(i: discord.Interaction):
-    text = ("**Como funciona?**\nVocê contrata um plano, cadastra seu anúncio e o bot o publica sozinho no canal escolhido, "
+    """Dúvidas: só quem clicou vê (mensagem efêmera)."""
+    text = ("**Como funciona?**\nVocê assina um plano, cadastra seu anúncio e o bot o publica sozinho no canal escolhido, "
             "no intervalo do plano.\n\n"
-            "**Como contrato?**\nClique em **Contratar plano**, escolha o plano e abra uma proposta. A equipe libera o plano para você.\n\n"
-            "**Como cadastro meu anúncio?**\nDepois de liberado, use **Cadastrar anúncios** no painel de anúncios.\n\n"
-            "**Como altero ou removo um anúncio?**\nUse **Configurar anúncios**.")
+            "**Como contrato?**\nEm **Planos Announcer**, clique em Assinar no plano desejado e abra uma proposta. A equipe libera o plano para você.\n\n"
+            "**Como cadastro meu anúncio?**\nDepois de liberado, use **Configurar anúncios** e clique em Novo anúncio.\n\n"
+            "**Como altero ou removo um anúncio?**\nTambém em **Configurar anúncios**.")
     v, _ = _simple(i.guild_id, "Dúvidas", text)
     await i.response.send_message(view=v, ephemeral=True)
 
@@ -424,35 +401,61 @@ def find_plan(gid, key):
         if key in p["name"].lower(): return p
     return None
 
-def PlanPanel(key, gid=None):
-    """Embed persistente de um plano (Basic, Plus ou Premium) com o botão Assinar."""
-    _, label, tagline = next(t for t in TIERS if t[0] == key)
-    p = find_plan(gid, key) if gid else None
-    details = plan_text(p) if p else "Plano ainda não configurado pela equipe."
+def subscribe_cb(key):
+    label = next(t[1] for t in TIERS if t[0] == key)
     async def subscribe(i: discord.Interaction):
         p = find_plan(i.guild_id, key)
         if not p:
             return await i.response.send_message(f"O plano {label} ainda não está disponível.", ephemeral=True)
         await i.response.send_modal(ProposalModal(i.guild_id, p["name"]))
-    return _public_panel(gid, f"Plano {label}", f"{tagline}\n\n{details}",
-                         [(f"Assinar {label}", f"announcer:plan:{key}", subscribe)])
+    return subscribe
 
-def PlansPanels(gid=None):
-    return [PlanPanel(k, gid) for k, _, _ in TIERS]
+async def hire(i: discord.Interaction):
+    """Planos Announcer: só quem clicou vê (mensagem efêmera)."""
+    v = ui.LayoutView(timeout=300)
+    c = ui.Container(accent_colour=discord.Colour(db.guild(i.guild_id)["color"]))
+    c.add_item(ui.TextDisplay("## Planos Announcer"))
+    row = ui.ActionRow()
+    for key, label, tagline in TIERS:
+        p = find_plan(i.guild_id, key)
+        c.add_item(ui.Separator())
+        c.add_item(ui.TextDisplay(f"### Plano {label}\n{tagline}\n\n" + (plan_text(p) if p else "Plano ainda não configurado pela equipe.")))
+        row.add_item(btn(f"Assinar {label}", subscribe_cb(key), disabled=p is None))
+    c.add_item(ui.Separator())
+    c.add_item(row)
+    v.add_item(c)
+    await i.response.send_message(view=v, ephemeral=True)
 
-def AdsPanel(gid=None):
-    """Embed 2 (persistente): cadastrar e configurar anúncios."""
-    return _public_panel(gid, "Seus anúncios",
-        "Cadastre um novo anúncio ou configure os que você já tem.",
-        [("Cadastrar anúncios", "announcer:register", register),
-         ("Configurar anúncios", "announcer:ads", my_ads),
-         ("Dúvidas", "announcer:faq", faq)])
+class MainPanel(ui.LayoutView):
+    """Painel completo e persistente do /setup announcer: cada seção tem descrição e um botão
+    que abre a resposta só para quem clicou."""
+    def __init__(self, gid=None):
+        super().__init__(timeout=None)
+        color = db.guild(gid)["color"] if gid else DEFAULT_COLOR
+        c = ui.Container(accent_colour=discord.Colour(color))
+        c.add_item(ui.TextDisplay("## Announcer"))
+        c.add_item(ui.TextDisplay("Divulgue seu produto com anúncios automáticos."))
+        for label, cid, cb, desc in [
+            ("Planos Announcer", "announcer:hire", hire,
+             "Veja os planos **Basic**, **Plus** e **Premium** e assine o seu."),
+            ("Configurar anúncios", "announcer:ads", my_ads,
+             "Cadastre um novo anúncio, veja os seus e remova os que não quer mais."),
+            ("Dúvidas", "announcer:faq", faq,
+             "Entenda como funcionam os planos e os anúncios.")]:
+            c.add_item(ui.Separator())
+            b = ui.Button(label=label, style=discord.ButtonStyle.secondary, custom_id=cid)
+            b.callback = cb
+            c.add_item(ui.Section(desc, accessory=b))
+        self.add_item(c)
 
 class LegacyPanel(ui.LayoutView):
-    """Só atende o botão antigo 'Minha assinatura' de painéis já enviados antes da mudança de ordem."""
+    """Atende os botões de painéis enviados em versões anteriores (custom_id antigos)."""
     def __init__(self):
         super().__init__(timeout=None)
-        row = ui.ActionRow()
-        b = ui.Button(label="Minha assinatura", custom_id="announcer:sub"); b.callback = sub_status
-        h = ui.Button(label="Planos Announcer", custom_id="announcer:hire"); h.callback = hire
-        row.add_item(b); row.add_item(h); self.add_item(row)
+        r1, r2 = ui.ActionRow(), ui.ActionRow()
+        for label, cid, cb in [("Minha assinatura", "announcer:sub", sub_status),
+                               ("Cadastrar Announcer", "announcer:register", register)]:
+            b = ui.Button(label=label, custom_id=cid); b.callback = cb; r1.add_item(b)
+        for key, label, _ in TIERS:
+            b = ui.Button(label=f"Assinar {label}", custom_id=f"announcer:plan:{key}"); b.callback = subscribe_cb(key); r2.add_item(b)
+        self.add_item(r1); self.add_item(r2)
