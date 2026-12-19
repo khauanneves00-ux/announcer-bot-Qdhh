@@ -77,10 +77,15 @@ class Settings(Base):
 class Analytics(Base):
     def render(self):
         a = db.analytics(self.gid)
-        c = self.container("Análises", f"**Planos cadastrados:** {a['plans']}  ·  **Assinaturas ativas agora:** {a['active_subs']}")
-        c.add_item(ui.TextDisplay("**Assinaturas e vendas por período**\n" + "\n".join(
-            f"• {label}: {n} assinatura(s) · {db.brl(total)}" for label, n, total in a["periods"])))
+        c = ui.Container(accent_colour=discord.Colour(db.guild(self.gid)["color"]))
+        c.add_item(ui.TextDisplay("## Análises"))
+        c.add_item(ui.Separator())
+        c.add_item(ui.TextDisplay(f"### Visão geral\n• **Planos cadastrados:** {a['plans']}\n• **Assinaturas ativas agora:** {a['active_subs']}"))
+        for label, n, total in a["periods"]:
+            c.add_item(ui.Separator())
+            c.add_item(ui.TextDisplay(f"### {label}\n• **Assinaturas:** {n}\n• **Vendas:** {db.brl(total)}"))
         if a["unpriced"]:
+            c.add_item(ui.Separator(visible=False))
             c.add_item(ui.TextDisplay(f"-# {a['unpriced']} plano(s) sem valor definido contam como R$ 0,00."))
         self.add_item(c)
         async def back(i): await self.go(i, Settings)
