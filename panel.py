@@ -32,26 +32,41 @@ async def take_role(guild, uid, role_id):
     except discord.HTTPException: pass
 
 def announcement(ad) -> ui.LayoutView:
-    """Anúncio de cliente enviado automaticamente (Components V2)."""
+    """Anúncio de cliente enviado automaticamente (Components V2):
+    foto, título, descrição, valor e o botão Abrir Proposta."""
     g = db.guild(ad["guild_id"])
     v = ui.LayoutView(timeout=None)
     c = ui.Container(accent_colour=discord.Colour(g["color"]))
+    if ad["image"]:
+        c.add_item(ui.MediaGallery(discord.MediaGalleryItem(ad["image"])))
     c.add_item(ui.TextDisplay(f"## {ad['title']}"))
-    c.add_item(ui.Separator())
     c.add_item(ui.TextDisplay(ad["body"]))
     price, disc = ad["price_cents"], ad["discount_cents"]
     if price:
         if disc and disc < price:
-            c.add_item(ui.TextDisplay(f"~~{db.brl(price)}~~  **{db.brl(disc)}** · {round((price - disc) * 100 / price)}% OFF"))
+            c.add_item(ui.TextDisplay(f"-# ~~{db.brl(price)}~~ · {round((price - disc) * 100 / price)}% OFF\n## {db.brl(disc)}"))
         else:
-            c.add_item(ui.TextDisplay(f"**{db.brl(price)}**"))
-    if ad["image"]:
-        c.add_item(ui.MediaGallery(discord.MediaGalleryItem(ad["image"])))
-    c.add_item(ui.Separator(visible=False))
+            c.add_item(ui.TextDisplay(f"## {db.brl(price)}"))
+    c.add_item(ui.Separator())
     foot = f"-# Anunciado por <@{ad['user_id']}>" + (f" · {g['footer']}" if g["footer"] else "")
     c.add_item(ui.TextDisplay(foot))
+    if ad["id"] is not None:
+        c.add_item(ui.ActionRow(ProposalButton(ad["id"])))
     v.add_item(c)
     return v
+
+class ProposalButton(ui.DynamicItem[ui.Button], template=r"announcer:proposal:(?P<id>[0-9]+)"):
+    """Botão Abrir Proposta de um anúncio. Continua funcionando depois de reiniciar o bot."""
+    def __init__(self, ad_id):
+        super().__init__(ui.Button(label="Abrir Proposta", style=discord.ButtonStyle.secondary, custom_id=f"announcer:proposal:{ad_id}"))
+        self.ad_id = ad_id
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match): return cls(int(match["id"]))
+    async def callback(self, i: discord.Interaction):
+        ad = db.one("SELECT * FROM ads WHERE id=?", self.ad_id)
+        if not ad or ad["guild_id"] != i.guild_id:
+            return await i.response.send_message("Esse anúncio não está mais disponível.", ephemeral=True)
+        await i.response.send_modal(ProposalModal(i.guild_id, ad=ad))
 
 def btn(label, cb, style=discord.ButtonStyle.secondary, emoji=None, disabled=False):
     b = ui.Button(label=label, style=style, emoji=emoji, disabled=disabled); b.callback = cb; return b
@@ -159,13 +174,18 @@ class Ticket(Base):
 
 class ProposalModal(ui.Modal, title="Nova proposta"):
     text = ui.TextInput(label="Sua proposta", style=discord.TextStyle.paragraph, max_length=1500)
-    def __init__(self, gid, plan=None): super().__init__(); self.gid, self.plan = gid, plan
+    def __init__(self, gid, plan=None, ad=None): super().__init__(); self.gid, self.plan, self.ad = gid, plan, ad
     async def on_submit(self, i):
         g = db.guild(self.gid); guild = i.guild
         cat = guild.get_channel(g["ticket_category"]) if g["ticket_category"] else None
         ow = {guild.default_role: discord.PermissionOverwrite(view_channel=False),
               i.user: discord.PermissionOverwrite(view_channel=True, send_messages=True),
               guild.me: discord.PermissionOverwrite(view_channel=True, send_messages=True)}
+        seller = None
+        if self.ad and self.ad["user_id"] != i.user.id:  # o anunciante também entra no ticket
+            try: seller = guild.get_member(self.ad["user_id"]) or await guild.fetch_member(self.ad["user_id"])
+            except discord.HTTPException: seller = None
+            if seller: ow[seller] = discord.PermissionOverwrite(view_channel=True, send_messages=True)
         try:
             ch = await guild.create_text_channel(f"proposta-{i.user.name}"[:90], overwrites=ow,
                     category=cat if isinstance(cat, discord.CategoryChannel) else None, reason="Ticket de proposta")
@@ -173,9 +193,10 @@ class ProposalModal(ui.Modal, title="Nova proposta"):
             return await i.response.send_message("Não consegui criar o ticket (preciso de Gerenciar Canais).", ephemeral=True)
         v = ui.LayoutView(timeout=None)
         c = ui.Container(accent_colour=discord.Colour(g["color"]))
-        c.add_item(ui.TextDisplay(f"## Proposta de {i.user.mention}" + (f" · Plano {self.plan}" if self.plan else ""))); c.add_item(ui.Separator()); c.add_item(ui.TextDisplay(str(self.text)))
+        c.add_item(ui.TextDisplay(f"## Proposta de {i.user.mention}" + (f" · Plano {self.plan}" if self.plan else "") + (f" · Anúncio: {self.ad['title']}" if self.ad else ""))); c.add_item(ui.Separator()); c.add_item(ui.TextDisplay(str(self.text)))
         v.add_item(c)
-        await ch.send(view=v, allowed_mentions=discord.AllowedMentions.none())
+        await ch.send(view=v, allowed_mentions=discord.AllowedMentions(users=[seller]) if seller else discord.AllowedMentions.none())
+        if seller: await ch.send(f"{seller.mention}, você recebeu uma proposta para o anúncio **{self.ad['title']}**.", allowed_mentions=discord.AllowedMentions(users=[seller]))
         await i.response.send_message(f"Ticket criado: {ch.mention}", ephemeral=True)
 
 # ---- Planos
@@ -331,7 +352,7 @@ class Custom(Base):
     def render(self):
         c = self.container("Personalização", "Visual aplicado a todos os anúncios. Prévia:")
         self.add_item(c)
-        prev = announcement({"guild_id": self.gid, "user_id": self.owner, "title": "Produto de exemplo", "body": "Assim aparece o anúncio de um cliente.", "image": None})
+        prev = announcement({"guild_id": self.gid, "user_id": self.owner, "title": "Produto de exemplo", "body": "Assim aparece o anúncio de um cliente.", "image": None, "id": None, "price_cents": 4990, "discount_cents": 3990})
         for it in prev.children: self.add_item(it)
         async def edit(i): await i.response.send_modal(CustomModal(self.gid))
         c.add_item(ui.ActionRow(btn("Editar visual", edit)))
