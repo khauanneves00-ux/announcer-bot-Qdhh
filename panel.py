@@ -344,8 +344,8 @@ async def sub_status(i: discord.Interaction):
     sub = db.active_sub(i.guild_id, i.user.id)
     if sub:
         used = len(db.ads_of(i.guild_id, i.user.id))
-        text = (f"**Plano:** {sub['name']}\\n• **Expira:** {fmt_date(sub['expires_at'])}\\n"
-                f"• **Anúncios:** {used}/{sub['max_ads']}\\n• **Publicação:** a cada {sub['interval_min']} min")
+        text = (f"**Plano:** {sub['name']}\n• **Expira:** {fmt_date(sub['expires_at'])}\n"
+                f"• **Anúncios:** {used}/{sub['max_ads']}\n• **Publicação:** a cada {sub['interval_min']} min")
     else:
         text = "Você não tem uma assinatura ativa. Use **Contratar plano** para ver os planos e abrir uma proposta."
     v, _ = _simple(i.guild_id, "Minha assinatura", text)
@@ -384,30 +384,40 @@ async def my_ads(i: discord.Interaction):
 
 async def hire(i: discord.Interaction):
     ps = db.plans(i.guild_id)
-    text = "\\n\\n".join(plan_text(p) for p in ps) if ps else "Nenhum plano disponível no momento."
+    text = "\n\n".join(plan_text(p) for p in ps) if ps else "Nenhum plano disponível no momento."
     v, c = _simple(i.guild_id, "Planos Announcer", text)
     async def prop(j): await j.response.send_modal(ProposalModal(j.guild_id))
     c.add_item(ui.Separator())
     c.add_item(ui.ActionRow(btn("Abrir proposta", prop)))
     await i.response.send_message(view=v, ephemeral=True)
 
-class SetupPanel(ui.LayoutView):
-    """Painel público e persistente: sobrevive a reinícios (custom_id fixos, sem timeout)."""
-    def __init__(self, gid=None):
-        super().__init__(timeout=None)
-        color = db.guild(gid)["color"] if gid else DEFAULT_COLOR
-        c = ui.Container(accent_colour=discord.Colour(color))
-        c.add_item(ui.TextDisplay("## Announcer"))
-        c.add_item(ui.TextDisplay("Divulgue seu produto com anúncios automáticos. Gerencie sua assinatura e seus anúncios por este painel."))
-        c.add_item(ui.Separator())
-        row = ui.ActionRow()
-        for label, cid, cb in [("Cadastrar Announcer", "announcer:register", register),
-                               ("Meus Announcers", "announcer:ads", my_ads),
-                               ("Planos Announcer", "announcer:hire", hire)]:
-            b = ui.Button(label=label, style=discord.ButtonStyle.secondary, custom_id=cid)
-            b.callback = cb; row.add_item(b)
-        c.add_item(row)
-        self.add_item(c)
+def _public_panel(gid, title, text, buttons):
+    v = ui.LayoutView(timeout=None)
+    color = db.guild(gid)["color"] if gid else DEFAULT_COLOR
+    c = ui.Container(accent_colour=discord.Colour(color))
+    c.add_item(ui.TextDisplay(f"## {title}"))
+    c.add_item(ui.TextDisplay(text))
+    c.add_item(ui.Separator())
+    row = ui.ActionRow()
+    for label, cid, cb in buttons:
+        b = ui.Button(label=label, style=discord.ButtonStyle.secondary, custom_id=cid)
+        b.callback = cb; row.add_item(b)
+    c.add_item(row)
+    v.add_item(c)
+    return v
+
+def PlansPanel(gid=None):
+    """Embed 1 (persistente): contratar planos."""
+    return _public_panel(gid, "Planos Announcer",
+        "Veja os planos disponíveis e abra uma proposta para contratar o seu.",
+        [("Contratar plano", "announcer:hire", hire)])
+
+def AdsPanel(gid=None):
+    """Embed 2 (persistente): cadastrar e configurar anúncios."""
+    return _public_panel(gid, "Seus anúncios",
+        "Cadastre um novo anúncio ou configure os que você já tem.",
+        [("Cadastrar anúncios", "announcer:register", register),
+         ("Configurar anúncios", "announcer:ads", my_ads)])
 
 class LegacyPanel(ui.LayoutView):
     """Só atende o botão antigo 'Minha assinatura' de painéis já enviados antes da mudança de ordem."""
