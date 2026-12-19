@@ -34,6 +34,7 @@ class Bot(discord.Client):
         self.add_view(panel.LegacyPanel())
         await self.tree.sync()
         self.announcer.start()
+        self.expire_roles.start()
 
     @tasks.loop(seconds=30)
     async def announcer(self):
@@ -47,6 +48,16 @@ class Bot(discord.Client):
             db.mark_sent(ad["id"])
     @announcer.before_loop
     async def _w(self): await self.wait_until_ready()
+
+    @tasks.loop(minutes=1)
+    async def expire_roles(self):
+        """Tira o cargo de quem teve a assinatura expirada."""
+        for s in db.expired_role_subs():
+            guild = self.get_guild(s["guild_id"])
+            if guild: await panel.take_role(guild, s["user_id"], s["role_id"])
+            db.clear_sub_role(s["id"])
+    @expire_roles.before_loop
+    async def _w2(self): await self.wait_until_ready()
 
 bot = Bot()
 
