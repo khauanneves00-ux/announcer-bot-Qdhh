@@ -133,8 +133,11 @@ class ValueModal(ui.Modal, title="Valor da proposta"):
         cents = db.parse_money(str(self.value))
         if cents is None or cents <= 0:
             return await i.response.send_message("Valor inválido. Use um número, por exemplo 49,90.", ephemeral=True)
+        edit = d["status"] == "check"  # veio do botão Editar: atualiza a embed do valor; senão, a embed de definir valor fica e outra aparece
         db.set_deal(d["id"], value_cents=cents, status="check")
-        await i.response.edit_message(view=deal_view(db.deal(d["id"]), "check"))
+        view = deal_view(db.deal(d["id"]), "check")
+        if edit: await i.response.edit_message(view=view)
+        else: await i.response.send_message(view=view)
 
 async def drop_deal(i, d, text):
     """Cancela a proposta e apaga o canal do ticket."""
@@ -176,9 +179,9 @@ class DealButton(ui.DynamicItem[ui.Button], template=r"announcer:deal:(?P<act>[a
             except discord.HTTPException:
                 return await i.response.send_message("Não consegui adicionar o dono do anúncio ao ticket (o bot precisa de Gerenciar Canais e Gerenciar Cargos).", ephemeral=True)
             db.set_deal(d["id"], status="summary")
-            await i.response.edit_message(view=deal_view(db.deal(d["id"]), "summary"))
-            return await i.followup.send(f"{seller.mention}, você recebeu uma proposta para o anúncio **{d['ad_title']}**.",
-                                         allowed_mentions=discord.AllowedMentions(users=[seller]))
+            await i.response.send_message(f"{seller.mention} foi adicionado(a) ao ticket, vocês podem conversar sobre a proposta.",
+                                          allowed_mentions=discord.AllowedMentions(users=[seller]))
+            return await i.followup.send(view=deal_view(db.deal(d["id"]), "summary"))
         # ok: cada pessoa confirma uma vez
         done = [x for x in d["confirmed"].split(",") if x]
         if str(i.user.id) in done:
