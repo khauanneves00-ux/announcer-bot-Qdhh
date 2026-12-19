@@ -130,7 +130,7 @@ class Ticket(Base):
 
 class ProposalModal(ui.Modal, title="Nova proposta"):
     text = ui.TextInput(label="Sua proposta", style=discord.TextStyle.paragraph, max_length=1500)
-    def __init__(self, gid): super().__init__(); self.gid = gid
+    def __init__(self, gid, plan=None): super().__init__(); self.gid, self.plan = gid, plan
     async def on_submit(self, i):
         g = db.guild(self.gid); guild = i.guild
         cat = guild.get_channel(g["ticket_category"]) if g["ticket_category"] else None
@@ -144,7 +144,7 @@ class ProposalModal(ui.Modal, title="Nova proposta"):
             return await i.response.send_message("Não consegui criar o ticket (preciso de Gerenciar Canais).", ephemeral=True)
         v = ui.LayoutView(timeout=None)
         c = ui.Container(accent_colour=discord.Colour(g["color"]))
-        c.add_item(ui.TextDisplay(f"## Proposta de {i.user.mention}")); c.add_item(ui.Separator()); c.add_item(ui.TextDisplay(str(self.text)))
+        c.add_item(ui.TextDisplay(f"## Proposta de {i.user.mention}" + (f" · Plano {self.plan}" if self.plan else ""))); c.add_item(ui.Separator()); c.add_item(ui.TextDisplay(str(self.text)))
         v.add_item(c)
         await ch.send(view=v, allowed_mentions=discord.AllowedMentions.none())
         await i.response.send_message(f"Ticket criado: {ch.mention}", ephemeral=True)
@@ -415,19 +415,38 @@ async def faq(i: discord.Interaction):
     v, _ = _simple(i.guild_id, "Dúvidas", text)
     await i.response.send_message(view=v, ephemeral=True)
 
-def PlansPanel(gid=None):
-    """Embed 1 (persistente): contratar planos."""
-    return _public_panel(gid, "Planos Announcer",
-        "Veja os planos disponíveis e abra uma proposta para contratar o seu.",
-        [("Contratar plano", "announcer:hire", hire),
-         ("Dúvidas", "announcer:faq", faq)])
+TIERS = [("basic", "Basic", "Para começar a divulgar seu produto."),
+         ("plus", "Plus", "Mais alcance para quem quer anunciar com frequência."),
+         ("premium", "Premium", "O máximo de exposição e de anúncios ativos.")]
+
+def find_plan(gid, key):
+    for p in db.plans(gid):
+        if key in p["name"].lower(): return p
+    return None
+
+def PlanPanel(key, gid=None):
+    """Embed persistente de um plano (Basic, Plus ou Premium) com o botão Assinar."""
+    _, label, tagline = next(t for t in TIERS if t[0] == key)
+    p = find_plan(gid, key) if gid else None
+    details = plan_text(p) if p else "Plano ainda não configurado pela equipe."
+    async def subscribe(i: discord.Interaction):
+        p = find_plan(i.guild_id, key)
+        if not p:
+            return await i.response.send_message(f"O plano {label} ainda não está disponível.", ephemeral=True)
+        await i.response.send_modal(ProposalModal(i.guild_id, p["name"]))
+    return _public_panel(gid, f"Plano {label}", f"{tagline}\n\n{details}",
+                         [(f"Assinar {label}", f"announcer:plan:{key}", subscribe)])
+
+def PlansPanels(gid=None):
+    return [PlanPanel(k, gid) for k, _, _ in TIERS]
 
 def AdsPanel(gid=None):
     """Embed 2 (persistente): cadastrar e configurar anúncios."""
     return _public_panel(gid, "Seus anúncios",
         "Cadastre um novo anúncio ou configure os que você já tem.",
         [("Cadastrar anúncios", "announcer:register", register),
-         ("Configurar anúncios", "announcer:ads", my_ads)])
+         ("Configurar anúncios", "announcer:ads", my_ads),
+         ("Dúvidas", "announcer:faq", faq)])
 
 class LegacyPanel(ui.LayoutView):
     """Só atende o botão antigo 'Minha assinatura' de painéis já enviados antes da mudança de ordem."""
@@ -435,4 +454,5 @@ class LegacyPanel(ui.LayoutView):
         super().__init__(timeout=None)
         row = ui.ActionRow()
         b = ui.Button(label="Minha assinatura", custom_id="announcer:sub"); b.callback = sub_status
-        row.add_item(b); self.add_item(row)
+        h = ui.Button(label="Planos Announcer", custom_id="announcer:hire"); h.callback = hire
+        row.add_item(b); row.add_item(h); self.add_item(row)
