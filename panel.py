@@ -387,8 +387,8 @@ async def faq(i: discord.Interaction):
     text = ("**Como funciona?**\nVocê assina um plano, cadastra seu anúncio e o bot o publica sozinho no canal escolhido, "
             "no intervalo do plano.\n\n"
             "**Como contrato?**\nEm **Planos Announcer**, clique em Assinar no plano desejado e abra uma proposta. A equipe libera o plano para você.\n\n"
-            "**Como cadastro meu anúncio?**\nDepois de liberado, use **Configurar anúncios** e clique em Novo anúncio.\n\n"
-            "**Como altero ou removo um anúncio?**\nTambém em **Configurar anúncios**.")
+            "**Como cadastro meu anúncio?**\nDepois de liberado, use **Configurar** e clique em Novo anúncio.\n\n"
+            "**Como altero ou removo um anúncio?**\nTambém em **Configurar**.")
     v, _ = _simple(i.guild_id, "FAQ", text)
     await i.response.send_message(view=v, ephemeral=True)
 
@@ -498,12 +498,12 @@ def ManagePanel(gid=None):
     c = ui.Container(accent_colour=discord.Colour(db.guild(gid)["color"] if gid else DEFAULT_COLOR))
     c.add_item(ui.TextDisplay("## Configurar Announcers"))
     c.add_item(ui.TextDisplay("Gerencie os seus anúncios por aqui.\n"
-        "• **Cadastrar Announcers:** crie um novo anúncio (precisa de um plano ativo).\n"
-        "• **Configurar Announcers:** veja, crie e remova os anúncios que você já tem."))
+        "• **Cadastrar:** crie um novo anúncio (precisa de um plano ativo).\n"
+        "• **Configurar:** veja, crie e remova os anúncios que você já tem."))
     c.add_item(ui.Separator())
     row = ui.ActionRow()
-    for label, cid, cb in [("Cadastrar Announcers", "announcer:register", register),
-                           ("Configurar Announcers", "announcer:ads", my_ads)]:
+    for label, cid, cb in [("Cadastrar", "announcer:register", register),
+                           ("Configurar", "announcer:ads", my_ads)]:
         b = ui.Button(label=label, style=discord.ButtonStyle.secondary, custom_id=cid)
         b.callback = cb; row.add_item(b)
     c.add_item(row)
