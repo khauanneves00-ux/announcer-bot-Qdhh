@@ -493,13 +493,22 @@ def InfoPanel(gid=None):
           "**FAQ**\nEntenda como funcionam os planos e os anúncios.")])
 
 def ManagePanel(gid=None):
-    """Painel 2: cadastrar e configurar announcers, cada um com sua descrição."""
-    return _panel(gid, "Configurar Announcers",
-        "Gerencie os seus anúncios por aqui.",
-        [("Cadastrar Announcers", "announcer:register", register,
-          "**Cadastrar Announcers**\nCrie um novo anúncio (precisa de um plano ativo)."),
-         ("Configurar Announcers", "announcer:ads", my_ads,
-          "**Configurar Announcers**\nVeja, crie e remova os anúncios que você já tem.")])
+    """Painel de cadastrar e configurar announcers, com os dois botões lado a lado."""
+    v = ui.LayoutView(timeout=None)
+    c = ui.Container(accent_colour=discord.Colour(db.guild(gid)["color"] if gid else DEFAULT_COLOR))
+    c.add_item(ui.TextDisplay("## Configurar Announcers"))
+    c.add_item(ui.TextDisplay("Gerencie os seus anúncios por aqui.\n"
+        "• **Cadastrar Announcers:** crie um novo anúncio (precisa de um plano ativo).\n"
+        "• **Configurar Announcers:** veja, crie e remova os anúncios que você já tem."))
+    c.add_item(ui.Separator())
+    row = ui.ActionRow()
+    for label, cid, cb in [("Cadastrar Announcers", "announcer:register", register),
+                           ("Configurar Announcers", "announcer:ads", my_ads)]:
+        b = ui.Button(label=label, style=discord.ButtonStyle.secondary, custom_id=cid)
+        b.callback = cb; row.add_item(b)
+    c.add_item(row)
+    v.add_item(c)
+    return v
 
 class LegacyPanel(ui.LayoutView):
     """Atende os botões de painéis enviados em versões anteriores (custom_id antigos)."""
