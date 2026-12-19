@@ -452,6 +452,7 @@ def PlanPanel(key, gid=None):
     v = ui.LayoutView(timeout=None)
     c = ui.Container(accent_colour=discord.Colour(db.guild(gid)["color"] if gid else DEFAULT_COLOR))
     c.add_item(ui.TextDisplay(f"## Plano {label}"))
+    c.add_item(ui.Separator())
     c.add_item(ui.TextDisplay(f"{tagline}\n\n" + (plan_text(p) if p else "Plano ainda não configurado pela equipe.")))
     c.add_item(ui.Separator())
     b = ui.Button(label=f"Assinar {label}", style=discord.ButtonStyle.secondary, custom_id=f"announcer:plan:{key}")
@@ -465,6 +466,7 @@ def PlansHeader(gid=None):
     v = ui.LayoutView(timeout=None)
     c = ui.Container(accent_colour=discord.Colour(db.guild(gid)["color"] if gid else DEFAULT_COLOR))
     c.add_item(ui.TextDisplay("## Planos Announcer"))
+    c.add_item(ui.Separator())
     c.add_item(ui.TextDisplay("Escolha o plano ideal para divulgar o seu produto com anúncios automáticos. "
                               "Clique em **Assinar** no plano desejado para abrir uma proposta com a equipe."))
     v.add_item(c)
@@ -475,6 +477,7 @@ def FaqPanel(gid=None):
     v = ui.LayoutView(timeout=None)
     c = ui.Container(accent_colour=discord.Colour(db.guild(gid)["color"] if gid else DEFAULT_COLOR))
     c.add_item(ui.TextDisplay("## FAQ - Announcer Automatic"))
+    c.add_item(ui.Separator())
     c.add_item(ui.TextDisplay("Ficou com alguma dúvida? Veja as respostas para as perguntas mais comuns sobre os planos e os anúncios."))
     c.add_item(ui.Separator())
     b = ui.Button(label="FAQ", style=discord.ButtonStyle.secondary, custom_id="announcer:faq")
