@@ -27,7 +27,8 @@ class Bot(discord.Client):
 
     async def setup_hook(self):
         await self.load_emojis()
-        self.add_view(panel.MainPanel())
+        self.add_view(panel.InfoPanel())
+        self.add_view(panel.ManagePanel())
         self.add_view(panel.LegacyPanel())
         await self.tree.sync()
         self.announcer.start()
@@ -58,16 +59,17 @@ async def painel(i: discord.Interaction):
 setup = app_commands.Group(name="setup", description="Configuração do bot", guild_only=True,
                            default_permissions=discord.Permissions(manage_guild=True))
 
-@setup.command(name="announcer", description="Envia neste canal o painel completo")
+@setup.command(name="announcer", description="Envia neste canal os painéis do Announcer")
 async def setup_announcer(i: discord.Interaction):
     if not i.user.guild_permissions.manage_guild:
         return await i.response.send_message("Você precisa de Gerenciar Servidor.", ephemeral=True)
     await i.response.defer(ephemeral=True)
     try:
-        await i.channel.send(view=panel.MainPanel(i.guild_id))
+        await i.channel.send(view=panel.InfoPanel(i.guild_id))
+        await i.channel.send(view=panel.ManagePanel(i.guild_id))
     except discord.HTTPException:
         return await i.followup.send("Não consegui enviar neste canal (preciso de Ver Canal e Enviar Mensagens).", ephemeral=True)
-    await i.followup.send("Painel enviado neste canal.", ephemeral=True)
+    await i.followup.send("Painéis enviados neste canal.", ephemeral=True)
 
 bot.tree.add_command(setup)
 
