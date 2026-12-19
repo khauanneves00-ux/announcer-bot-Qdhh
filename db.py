@@ -38,6 +38,9 @@ if "role_id" not in [r["name"] for r in _c.execute("PRAGMA table_info(plans)")]:
     for r in _c.execute("SELECT * FROM tier_roles").fetchall():
         _c.execute("UPDATE plans SET role_id=? WHERE guild_id=? AND role_id IS NULL AND lower(name) LIKE ?",
                    (r["role_id"], r["guild_id"], f"%{r['tier']}%"))
+for col in ("price_cents", "discount_cents"):
+    if col not in [r["name"] for r in _c.execute("PRAGMA table_info(ads)")]:
+        _c.execute(f"ALTER TABLE ads ADD COLUMN {col} INTEGER")  # valor e valor com desconto do anúncio
 if "active" not in [r["name"] for r in _c.execute("PRAGMA table_info(ads)")]:
     _c.execute("ALTER TABLE ads ADD COLUMN active INTEGER DEFAULT 1")
 if _c.execute("PRAGMA user_version").fetchone()[0] < 2:
@@ -121,9 +124,9 @@ def clear_sub_role(sid): run("UPDATE subs SET role_id=NULL WHERE id=?", sid)
 
 # anúncios
 def ads_of(gid, uid): return q("SELECT * FROM ads WHERE guild_id=? AND user_id=? ORDER BY id", gid, uid)
-def add_ad(gid, uid, sid, ch, title, body, image):
-    return run("INSERT INTO ads(guild_id,user_id,sub_id,channel_id,title,body,image) VALUES(?,?,?,?,?,?,?)",
-               gid, uid, sid, ch, title, body, image)
+def add_ad(gid, uid, sid, ch, title, body, image, price_cents=None, discount_cents=None):
+    return run("INSERT INTO ads(guild_id,user_id,sub_id,channel_id,title,body,image,price_cents,discount_cents) VALUES(?,?,?,?,?,?,?,?,?)",
+               gid, uid, sid, ch, title, body, image, price_cents, discount_cents)
 def count_ads(gid):
     r = one("SELECT COUNT(*) n, COALESCE(SUM(active),0) on_ FROM ads WHERE guild_id=?", gid)
     return r["n"], r["on_"]

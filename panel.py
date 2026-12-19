@@ -39,6 +39,12 @@ def announcement(ad) -> ui.LayoutView:
     c.add_item(ui.TextDisplay(f"## {ad['title']}"))
     c.add_item(ui.Separator())
     c.add_item(ui.TextDisplay(ad["body"]))
+    price, disc = ad["price_cents"], ad["discount_cents"]
+    if price:
+        if disc and disc < price:
+            c.add_item(ui.TextDisplay(f"~~{db.brl(price)}~~  **{db.brl(disc)}** · {round((price - disc) * 100 / price)}% OFF"))
+        else:
+            c.add_item(ui.TextDisplay(f"**{db.brl(price)}**"))
     if ad["image"]:
         c.add_item(ui.MediaGallery(discord.MediaGalleryItem(ad["image"])))
     c.add_item(ui.Separator(visible=False))
@@ -332,26 +338,67 @@ class Custom(Base):
         self.add_item(self.back_row())
 
 # ================= CLIENTE =================
+def new_ad_block(gid, uid):
+    """Devolve (assinatura, None) se a pessoa pode cadastrar outro anúncio, ou (None, aviso)."""
+    sub = db.active_sub(gid, uid)
+    if not sub: return None, NO_PLAN
+    if len(db.ads_of(gid, uid)) >= sub["max_ads"]:
+        return None, "Você atingiu o limite de anúncios do plano. Remova um em Configurar para cadastrar outro."
+    if not db.allowed(gid): return None, "Nenhum canal foi liberado pela equipe ainda."
+    return sub, None
+
+async def create_ad(i, draft, ch):
+    """Cria o anúncio no canal escolhido. Devolve a frase de resultado."""
+    sub, why = new_ad_block(i.guild_id, i.user.id)
+    if not sub: return why
+    if ch not in db.allowed(i.guild_id): return "Esse canal não é mais permitido."
+    db.add_ad(i.guild_id, i.user.id, sub["id"], ch, draft["title"], draft["body"], draft["image"], draft["price"], draft["discount"])
+    return f"Anúncio criado. Ele será publicado em <#{ch}> a cada {sub['interval_min']} min."
+
 class AdModal(ui.Modal, title="Novo anúncio"):
-    t = ui.TextInput(label="Título do produto", max_length=100)
-    b = ui.TextInput(label="Descrição", style=discord.TextStyle.paragraph, max_length=1500)
-    img = ui.TextInput(label="URL da imagem (opcional)", required=False, max_length=400)
-    def __init__(self, gid, ch, sub): super().__init__(); self.gid, self.ch, self.sub = gid, ch, sub
+    t = ui.TextInput(label="Título do anúncio", max_length=100)
+    b = ui.TextInput(label="Descrição do anúncio", style=discord.TextStyle.paragraph, max_length=1500)
+    img = ui.TextInput(label="Foto do anúncio (link da imagem, opcional)", required=False, max_length=400)
+    price = ui.TextInput(label="Valor do anúncio em R$ (ex: 49,90)", max_length=12)
+    disc = ui.TextInput(label="Valor com desconto em R$ (opcional)", required=False, max_length=12)
+    def __init__(self, gid): super().__init__(); self.gid = gid
     async def on_submit(self, i):
         img = str(self.img).strip() or None
         if img and not img.startswith(("http://", "https://")):
-            return await i.response.send_message("A imagem precisa ser uma URL http(s).", ephemeral=True)
-        sub = db.active_sub(self.gid, i.user.id)
-        if not sub: return await i.response.send_message("Sua assinatura expirou.", ephemeral=True)
-        if len(db.ads_of(self.gid, i.user.id)) >= sub["max_ads"]:
-            return await i.response.send_message("Você atingiu o limite de anúncios do plano.", ephemeral=True)
-        if self.ch not in db.allowed(self.gid):
-            return await i.response.send_message("Esse canal não é mais permitido.", ephemeral=True)
-        db.add_ad(self.gid, i.user.id, sub["id"], self.ch, str(self.t), str(self.b), img)
-        await i.response.send_message(f"Anúncio criado. Ele será publicado em <#{self.ch}> a cada {sub['interval_min']} min.", ephemeral=True)
+            return await i.response.send_message("A foto precisa ser um link http(s) de imagem.", ephemeral=True)
+        price = db.parse_money(str(self.price))
+        if price is None or price <= 0:
+            return await i.response.send_message("Valor inválido. Use um número, por exemplo 49,90.", ephemeral=True)
+        disc = None
+        if str(self.disc).strip():
+            disc = db.parse_money(str(self.disc))
+            if disc is None or disc <= 0 or disc >= price:
+                return await i.response.send_message("O valor com desconto precisa ser um número menor que o valor do anúncio.", ephemeral=True)
+        sub, why = new_ad_block(self.gid, i.user.id)
+        if not sub: return await i.response.send_message(why, ephemeral=True)
+        draft = {"title": str(self.t), "body": str(self.b), "image": img, "price": price, "discount": disc}
+        chans = [ch for ch in (i.guild.get_channel(c) for c in db.allowed(self.gid)) if ch][:25]
+        if len(chans) == 1:
+            return await i.response.send_message(await create_ad(i, draft, chans[0].id), ephemeral=True)
+        await i.response.send_message(view=AdChannel(i.user.id, self.gid, i.guild, draft), ephemeral=True)
+
+class AdChannel(Owned):
+    """Último passo do cadastro: escolher o canal onde o anúncio será publicado."""
+    def __init__(self, owner, gid, guild=None, draft=None):
+        self.draft = draft
+        super().__init__(owner, gid, guild)
+    def render(self):
+        chans = [ch for ch in (self.bot_guild.get_channel(c) for c in db.allowed(self.gid)) if ch][:25]
+        c = self.container("Canal do anúncio", "Escolha o canal onde o anúncio será publicado.")
+        sel = ui.Select(placeholder="Escolha o canal", options=[discord.SelectOption(label=f"#{ch.name}", value=str(ch.id)) for ch in chans])
+        async def pick(i):
+            msg = await create_ad(i, self.draft, int(sel.values[0]))
+            v, _ = _simple(self.gid, "Anúncio", msg)
+            await i.response.edit_message(view=v)
+        sel.callback = pick
+        c.add_item(ui.ActionRow(sel)); self.add_item(c)
 
 class Client(Owned):
-    channel = None
     def render(self):
         sub = db.active_sub(self.gid, self.owner)
         if not sub:
@@ -360,18 +407,13 @@ class Client(Owned):
         ads = db.ads_of(self.gid, self.owner)
         c = self.container("Seus anúncios", f"**Plano:** {sub['name']} · expira {fmt_date(sub['expires_at'])}\n**Anúncios:** {len(ads)}/{sub['max_ads']} · publicados a cada {sub['interval_min']} min")
         for a in ads: c.add_item(ui.TextDisplay(f"• **{a['title']}** em <#{a['channel_id']}>" + ("" if a["active"] else " · desativado pela equipe")))
-        allowed = [self.bot_guild.get_channel(i) for i in db.allowed(self.gid)]
-        allowed = [ch for ch in allowed if ch][:25]
-        if allowed:
-            sel = ui.Select(placeholder="Canal do novo anúncio", options=[discord.SelectOption(label=f"#{ch.name}", value=str(ch.id)) for ch in allowed])
-            async def pick(i): self.channel = int(sel.values[0]); await i.response.defer()
-            sel.callback = pick; c.add_item(ui.ActionRow(sel))
-            async def new(i):
-                if not self.channel: return await i.response.send_message("Escolha o canal primeiro.", ephemeral=True)
-                await i.response.send_modal(AdModal(self.gid, self.channel, sub))
-            row = [btn("Novo anúncio", new)]
-        else:
-            c.add_item(ui.TextDisplay("Nenhum canal liberado pela equipe ainda.")); row = []
+        sub_ok, why = new_ad_block(self.gid, self.owner)
+        async def new(i):
+            _, why = new_ad_block(i.guild_id, i.user.id)
+            if why: return await i.response.send_message(why, ephemeral=True)
+            await i.response.send_modal(AdModal(self.gid))
+        row = [btn("Novo anúncio", new, disabled=sub_ok is None)]
+        if sub_ok is None: c.add_item(ui.TextDisplay(why))
         if ads:
             async def rm(i): await self.go(i, ClientRemove)
             row.append(btn("Remover anúncio", rm))
@@ -415,34 +457,11 @@ async def sub_status(i: discord.Interaction):
     v, _ = _simple(i.guild_id, "Minha assinatura", text)
     await i.response.send_message(view=v, ephemeral=True)
 
-class Register(Owned):
-    channel = None
-    def render(self):
-        sub = db.active_sub(self.gid, self.owner)
-        if not sub:
-            self.add_item(self.container("Cadastrar Announcer", "Você não tem uma assinatura ativa. Veja os **Planos Announcer** e abra uma proposta para contratar.")); return
-        used = len(db.ads_of(self.gid, self.owner))
-        c = self.container("Cadastrar Announcer", f"**Plano:** {sub['name']}\n• **Anúncios:** {used}/{sub['max_ads']}\n• **Publicação:** a cada {sub['interval_min']} min")
-        if used >= sub["max_ads"]:
-            c.add_item(ui.TextDisplay("Você atingiu o limite de anúncios do plano. Remova um em **Meus Announcers** para cadastrar outro."))
-            self.add_item(c); return
-        chans = [ch for ch in (self.bot_guild.get_channel(i) for i in db.allowed(self.gid)) if ch][:25]
-        if not chans:
-            c.add_item(ui.TextDisplay("Nenhum canal foi liberado pela equipe ainda."))
-            self.add_item(c); return
-        sel = ui.Select(placeholder="Escolha o canal do anúncio",
-                        options=[discord.SelectOption(label=f"#{ch.name}", value=str(ch.id)) for ch in chans])
-        async def pick(i): self.channel = int(sel.values[0]); await i.response.defer()
-        sel.callback = pick
-        async def go_on(i):
-            if not self.channel: return await i.response.send_message("Escolha o canal primeiro.", ephemeral=True)
-            await i.response.send_modal(AdModal(self.gid, self.channel, sub))
-        c.add_item(ui.ActionRow(sel)); c.add_item(ui.ActionRow(btn("Continuar", go_on)))
-        self.add_item(c)
-
 async def register(i: discord.Interaction):
-    if not db.active_sub(i.guild_id, i.user.id): return await no_plan(i)
-    await i.response.send_message(view=Register(i.user.id, i.guild_id, i.guild), ephemeral=True)
+    """Cadastrar: abre direto o formulário do anúncio."""
+    sub, why = new_ad_block(i.guild_id, i.user.id)
+    if not sub: return await i.response.send_message(why, ephemeral=True)
+    await i.response.send_modal(AdModal(i.guild_id))
 
 async def my_ads(i: discord.Interaction):
     if not db.active_sub(i.guild_id, i.user.id): return await no_plan(i)
