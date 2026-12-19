@@ -439,6 +439,24 @@ def _panel(gid, title, intro, sections):
     v.add_item(c)
     return v
 
+def PlanPanel(key, gid=None):
+    """Embed persistente de um plano (Basic, Plus ou Premium): descrição e botão Assinar embaixo."""
+    _, label, tagline = next(t for t in TIERS if t[0] == key)
+    p = find_plan(gid, key) if gid else None
+    v = ui.LayoutView(timeout=None)
+    c = ui.Container(accent_colour=discord.Colour(db.guild(gid)["color"] if gid else DEFAULT_COLOR))
+    c.add_item(ui.TextDisplay(f"## Plano {label}"))
+    c.add_item(ui.TextDisplay(f"{tagline}\n\n" + (plan_text(p) if p else "Plano ainda não configurado pela equipe.")))
+    c.add_item(ui.Separator())
+    b = ui.Button(label=f"Assinar {label}", style=discord.ButtonStyle.secondary, custom_id=f"announcer:plan:{key}")
+    b.callback = subscribe_cb(key)
+    c.add_item(ui.ActionRow(b))
+    v.add_item(c)
+    return v
+
+def PlansPanels(gid=None):
+    return [PlanPanel(k, gid) for k, _, _ in TIERS]
+
 def InfoPanel(gid=None):
     """Painel 1: o que é o Announcer, com seções de Planos e FAQ."""
     return _panel(gid, "Announcer",
@@ -464,10 +482,8 @@ class LegacyPanel(ui.LayoutView):
     """Atende os botões de painéis enviados em versões anteriores (custom_id antigos)."""
     def __init__(self):
         super().__init__(timeout=None)
-        r1, r2 = ui.ActionRow(), ui.ActionRow()
+        r1 = ui.ActionRow()
         for label, cid, cb in [("Minha assinatura", "announcer:sub", sub_status),
                                ("Cadastrar Announcer", "announcer:register", register)]:
             b = ui.Button(label=label, custom_id=cid); b.callback = cb; r1.add_item(b)
-        for key, label, _ in TIERS:
-            b = ui.Button(label=f"Assinar {label}", custom_id=f"announcer:plan:{key}"); b.callback = subscribe_cb(key); r2.add_item(b)
-        self.add_item(r1); self.add_item(r2)
+        self.add_item(r1)

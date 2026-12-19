@@ -27,8 +27,9 @@ class Bot(discord.Client):
 
     async def setup_hook(self):
         await self.load_emojis()
-        self.add_view(panel.InfoPanel())
+        self.add_view(panel.InfoPanel())  # só atende mensagens antigas
         self.add_view(panel.ManagePanel())
+        for pv in panel.PlansPanels(): self.add_view(pv)
         self.add_view(panel.LegacyPanel())
         await self.tree.sync()
         self.announcer.start()
@@ -59,17 +60,23 @@ async def painel(i: discord.Interaction):
 setup = app_commands.Group(name="setup", description="Configuração do bot", guild_only=True,
                            default_permissions=discord.Permissions(manage_guild=True))
 
-@setup.command(name="announcer", description="Envia neste canal os painéis do Announcer")
-async def setup_announcer(i: discord.Interaction):
+async def send_panels(i, views, ok):
     if not i.user.guild_permissions.manage_guild:
         return await i.response.send_message("Você precisa de Gerenciar Servidor.", ephemeral=True)
     await i.response.defer(ephemeral=True)
     try:
-        await i.channel.send(view=panel.InfoPanel(i.guild_id))
-        await i.channel.send(view=panel.ManagePanel(i.guild_id))
+        for v in views: await i.channel.send(view=v)
     except discord.HTTPException:
         return await i.followup.send("Não consegui enviar neste canal (preciso de Ver Canal e Enviar Mensagens).", ephemeral=True)
-    await i.followup.send("Painéis enviados neste canal.", ephemeral=True)
+    await i.followup.send(ok, ephemeral=True)
+
+@setup.command(name="announcer", description="Envia neste canal o painel de cadastrar e configurar announcers")
+async def setup_announcer(i: discord.Interaction):
+    await send_panels(i, [panel.ManagePanel(i.guild_id)], "Painel de announcers enviado neste canal.")
+
+@setup.command(name="planos", description="Envia neste canal as embeds de assinatura dos planos")
+async def setup_planos(i: discord.Interaction):
+    await send_panels(i, panel.PlansPanels(i.guild_id), "Embeds dos planos enviadas neste canal.")
 
 bot.tree.add_command(setup)
 
