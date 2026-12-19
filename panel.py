@@ -21,8 +21,8 @@ def announcement(ad) -> ui.LayoutView:
     v.add_item(c)
     return v
 
-def btn(label, cb, style=discord.ButtonStyle.secondary, emoji=None):
-    b = ui.Button(label=label, style=style, emoji=emoji); b.callback = cb; return b
+def btn(label, cb, style=discord.ButtonStyle.secondary, emoji=None, disabled=False):
+    b = ui.Button(label=label, style=style, emoji=emoji, disabled=disabled); b.callback = cb; return b
 
 class Owned(ui.LayoutView):
     def __init__(self, owner, gid, guild=None):
@@ -63,14 +63,18 @@ class Settings(Base):
         c = self.container("Configurações", "Canais permitidos e controle dos anúncios.")
         c.add_item(ui.TextDisplay(f"**Canais permitidos**\n{lst}"))
         c.add_item(ui.Separator())
-        c.add_item(ui.TextDisplay(f"**Anúncios cadastrados:** {total}  ·  {on} ativos  ·  {total - on} desativados"))
+        if total == 0: status = "Nenhum anúncio cadastrado"
+        elif on == total: status = "Todos ativos"
+        elif on == 0: status = "Todos desativados"
+        else: status = "Parcial (alguns ativos, outros desativados)"
+        c.add_item(ui.TextDisplay(f"**Status geral dos anúncios:** {status}\n• **Cadastrados:** {total}\n• **Ativos:** {on}\n• **Desativados:** {total - on}"))
         async def chans(i): await self.go(i, Channels)
         async def off(i): db.set_all_ads(self.gid, False); await self.go(i, Settings)
         async def on_(i): db.set_all_ads(self.gid, True); await self.go(i, Settings)
         async def stats(i): await self.go(i, Analytics)
         c.add_item(ui.ActionRow(btn("Configurar canais", chans),
-                                btn("Desativar anúncios", off),
-                                btn("Reativar anúncios", on_),
+                                btn("Desativar anúncios", off, disabled=on == 0),
+                                btn("Reativar anúncios", on_, disabled=total == on),
                                 btn("Análises", stats)))
         self.add_item(c); self.add_item(self.back_row())
 
