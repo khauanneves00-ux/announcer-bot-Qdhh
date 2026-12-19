@@ -67,10 +67,24 @@ class Settings(Base):
         async def chans(i): await self.go(i, Channels)
         async def off(i): db.set_all_ads(self.gid, False); await self.go(i, Settings)
         async def on_(i): db.set_all_ads(self.gid, True); await self.go(i, Settings)
+        async def stats(i): await self.go(i, Analytics)
         c.add_item(ui.ActionRow(btn("Configurar canais", chans),
                                 btn("Desativar anúncios", off),
-                                btn("Reativar anúncios", on_)))
+                                btn("Reativar anúncios", on_),
+                                btn("Análises", stats)))
         self.add_item(c); self.add_item(self.back_row())
+
+class Analytics(Base):
+    def render(self):
+        a = db.analytics(self.gid)
+        c = self.container("Análises", f"**Planos cadastrados:** {a['plans']}  ·  **Assinaturas ativas agora:** {a['active_subs']}")
+        c.add_item(ui.TextDisplay("**Assinaturas e vendas por período**\n" + "\n".join(
+            f"• {label}: {n} assinatura(s) · {db.brl(total)}" for label, n, total in a["periods"])))
+        if a["unpriced"]:
+            c.add_item(ui.TextDisplay(f"-# {a['unpriced']} plano(s) sem valor definido contam como R$ 0,00."))
+        self.add_item(c)
+        async def back(i): await self.go(i, Settings)
+        self.add_item(ui.ActionRow(btn("Voltar", back)))
 
 class Channels(Base):
     def render(self):
@@ -126,7 +140,7 @@ class ProposalModal(ui.Modal, title="Nova proposta"):
 # ---- Planos
 class PlanModal(ui.Modal, title="Criar plano Announcer"):
     name = ui.TextInput(label="Nome do plano", max_length=40)
-    price = ui.TextInput(label="Preço (texto, ex: R$ 19,90/mês)", max_length=40)
+    price = ui.TextInput(label="Valor do plano em R$ (ex: 19,90)", max_length=12)
     interval = ui.TextInput(label="Intervalo entre anúncios (minutos)", max_length=5, default="60")
     days = ui.TextInput(label="Duração (dias)", max_length=4, default="30")
     max_ads = ui.TextInput(label="Máximo de anúncios ativos", max_length=3, default="1")
@@ -137,9 +151,12 @@ class PlanModal(ui.Modal, title="Criar plano Announcer"):
             assert iv >= 1 and d >= 1 and m >= 1
         except (ValueError, AssertionError):
             return await i.response.send_message("Intervalo, duração e máximo precisam ser números maiores que 0.", ephemeral=True)
+        cents = db.parse_money(str(self.price))
+        if cents is None or cents < 0:
+            return await i.response.send_message("Valor inválido. Use um número, por exemplo 19,90.", ephemeral=True)
         if len(db.plans(self.gid)) >= 20:
             return await i.response.send_message("Limite de 20 planos.", ephemeral=True)
-        db.add_plan(self.gid, str(self.name), str(self.price), iv, d, m)
+        db.add_plan(self.gid, str(self.name), cents, iv, d, m)
         await i.response.send_message(f"Plano **{self.name}** criado. Reabra Planos Announcer para ver.", ephemeral=True)
 
 def plan_text(p):
