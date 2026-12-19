@@ -68,9 +68,10 @@ class ProposalButton(ui.DynamicItem[ui.Button], template=r"announcer:proposal:(?
         await open_deal(i, ad)
 
 # ---- Proposta de um anúncio: ticket com valor e confirmação
-def deal_view(d, stage):
+def deal_view(d, stage, mention=None):
     """Mensagem do ticket em cada etapa: value (definir valor), check (conferir valor), summary (resumo)."""
     v = ui.LayoutView(timeout=None)
+    if mention: v.add_item(ui.TextDisplay(mention))  # mensagem V2 não aceita texto solto: a menção vai dentro da view
     c = ui.Container(accent_colour=discord.Colour(db.guild(d["guild_id"])["color"]))
     if stage == "value":
         c.add_item(ui.TextDisplay("## Defina o valor da proposta"))
@@ -111,7 +112,13 @@ async def open_deal(i, ad):
     except discord.HTTPException:
         return await i.response.send_message("Não consegui criar o ticket (preciso de Gerenciar Canais).", ephemeral=True)
     d = db.deal(db.add_deal(i.guild_id, ch.id, ad, i.user.id))
-    await ch.send(f"{i.user.mention}", view=deal_view(d, "value"), allowed_mentions=discord.AllowedMentions(users=[i.user]))
+    v = deal_view(d, "value", i.user.mention)
+    try: await ch.send(view=v, allowed_mentions=discord.AllowedMentions(users=[i.user]))
+    except discord.HTTPException:
+        db.set_deal(d["id"], status="cancelled")
+        try: await ch.delete(reason="Falha ao montar a proposta")
+        except discord.HTTPException: pass
+        return await i.response.send_message("Não consegui montar o ticket da proposta. Tente de novo.", ephemeral=True)
     await i.response.send_message(f"Ticket criado: {ch.mention}", ephemeral=True)
 
 class ValueModal(ui.Modal, title="Valor da proposta"):
