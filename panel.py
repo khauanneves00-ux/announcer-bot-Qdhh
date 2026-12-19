@@ -3,6 +3,9 @@ import discord
 from discord import ui
 import db
 
+EMOJI_NAMES = ("config", "ticket")
+EMOJIS = {}  # preenchido no início do bot (main.Bot.load_emojis)
+
 def fmt_date(ts): return f"<t:{int(ts)}:R>"
 
 def announcement(ad) -> ui.LayoutView:
@@ -49,10 +52,10 @@ class Home(Base):
     def render(self):
         self.add_item(ui.TextDisplay("Configure o sistema de **anúncios automáticos** por meio deste painel."))
         row = ui.ActionRow()
-        for label, cls in [("Configurações", Settings), ("Ticket Proposta", Ticket),
-                           ("Planos Announcer", Plans), ("Personalização", Custom)]:
+        for label, cls, emoji in [("Configurações", Settings, "config"), ("Ticket Proposta", Ticket, "ticket"),
+                                  ("Planos Announcer", Plans, None), ("Personalização", Custom, None)]:
             async def cb(i, cls=cls): await self.go(i, cls)
-            row.add_item(btn(label, cb))
+            row.add_item(btn(label, cb, emoji=EMOJIS.get(emoji) if emoji else None))
         self.add_item(row)
 
 class Settings(Base):
