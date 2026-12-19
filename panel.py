@@ -497,6 +497,7 @@ def ManagePanel(gid=None):
     v = ui.LayoutView(timeout=None)
     c = ui.Container(accent_colour=discord.Colour(db.guild(gid)["color"] if gid else DEFAULT_COLOR))
     c.add_item(ui.TextDisplay("## Configurar Announcers"))
+    c.add_item(ui.Separator())
     c.add_item(ui.TextDisplay("Gerencie os seus anúncios por aqui.\n"
         "• **Cadastrar:** crie um novo anúncio (precisa de um plano ativo).\n"
         "• **Configurar:** veja, crie e remova os anúncios que você já tem."))
