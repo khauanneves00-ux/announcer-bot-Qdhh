@@ -14,6 +14,7 @@ class Bot(discord.Client):
         self.tree = app_commands.CommandTree(self)
     async def setup_hook(self):
         self.add_view(panel.SetupPanel())
+        self.add_view(panel.LegacyPanel())
         await self.tree.sync()
         self.announcer.start()
 
