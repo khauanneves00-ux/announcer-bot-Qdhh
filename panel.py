@@ -340,14 +340,18 @@ def _simple(gid, title, text):
     v.add_item(c)
     return v, c
 
+NO_PLAN = "Você não tem um plano ativo. Veja os planos e assine o seu para anunciar."
+
+async def no_plan(i: discord.Interaction):
+    """Mensagem simples (sem embed nem título), só para quem clicou."""
+    await i.response.send_message(NO_PLAN, ephemeral=True)
+
 async def sub_status(i: discord.Interaction):
     sub = db.active_sub(i.guild_id, i.user.id)
-    if sub:
-        used = len(db.ads_of(i.guild_id, i.user.id))
-        text = (f"**Plano:** {sub['name']}\n• **Expira:** {fmt_date(sub['expires_at'])}\n"
-                f"• **Anúncios:** {used}/{sub['max_ads']}\n• **Publicação:** a cada {sub['interval_min']} min")
-    else:
-        text = "Você não tem uma assinatura ativa. Use **Contratar plano** para ver os planos e abrir uma proposta."
+    if not sub: return await no_plan(i)
+    used = len(db.ads_of(i.guild_id, i.user.id))
+    text = (f"**Plano:** {sub['name']}\n• **Expira:** {fmt_date(sub['expires_at'])}\n"
+            f"• **Anúncios:** {used}/{sub['max_ads']}\n• **Publicação:** a cada {sub['interval_min']} min")
     v, _ = _simple(i.guild_id, "Minha assinatura", text)
     await i.response.send_message(view=v, ephemeral=True)
 
@@ -377,9 +381,11 @@ class Register(Owned):
         self.add_item(c)
 
 async def register(i: discord.Interaction):
+    if not db.active_sub(i.guild_id, i.user.id): return await no_plan(i)
     await i.response.send_message(view=Register(i.user.id, i.guild_id, i.guild), ephemeral=True)
 
 async def my_ads(i: discord.Interaction):
+    if not db.active_sub(i.guild_id, i.user.id): return await no_plan(i)
     await i.response.send_message(view=Client(i.user.id, i.guild_id, i.guild), ephemeral=True)
 
 async def faq(i: discord.Interaction):
