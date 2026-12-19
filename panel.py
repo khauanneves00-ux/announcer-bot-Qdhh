@@ -223,7 +223,7 @@ class Revoke(Base):
 class CustomModal(ui.Modal, title="Personalizar anúncios"):
     def __init__(self, gid):
         super().__init__(); self.gid = gid; g = db.guild(gid)
-        self.col = ui.TextInput(label="Cor (hex, ex: #5865F2)", default=f"#{g['color']:06X}", max_length=7)
+        self.col = ui.TextInput(label="Cor (hex, ex: #9B59B6)", default=f"#{g['color']:06X}", max_length=7)
         self.foot = ui.TextInput(label="Rodapé dos anúncios (opcional)", default=g["footer"], required=False, max_length=100)
         self.add_item(self.col); self.add_item(self.foot)
     async def on_submit(self, i):
