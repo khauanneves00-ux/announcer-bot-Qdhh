@@ -30,7 +30,7 @@ class Bot(discord.Client):
         self.add_view(panel.InfoPanel())  # só atende mensagens antigas
         self.add_view(panel.ManagePanel())
         self.add_view(panel.FaqPanel())
-        for pv in panel.PlansPanels(): self.add_view(pv)
+        self.add_dynamic_items(panel.PlanButton)
         self.add_view(panel.LegacyPanel())
         await self.tree.sync()
         self.announcer.start()
@@ -88,6 +88,8 @@ async def setup_announcer(i: discord.Interaction):
 
 @setup.command(name="planos", description="Envia neste canal as embeds de assinatura dos planos")
 async def setup_planos(i: discord.Interaction):
+    if i.user.guild_permissions.manage_guild and not db.plans(i.guild_id):
+        return await i.response.send_message("Crie os planos primeiro em `/painel`, em Planos Announcer, no botão Criar plano.", ephemeral=True)
     await send_panels(i, [panel.PlansHeader(i.guild_id)] + panel.PlansPanels(i.guild_id) + [panel.FaqPanel(i.guild_id)], "Embeds dos planos enviadas neste canal.")
 
 bot.tree.add_command(setup)
