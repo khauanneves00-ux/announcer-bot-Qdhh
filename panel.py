@@ -39,6 +39,7 @@ def announcement(ad) -> ui.LayoutView:
     c = ui.Container(accent_colour=discord.Colour(g["color"]))
     if ad["image"]:
         c.add_item(ui.MediaGallery(discord.MediaGalleryItem(ad["image"])))
+        c.add_item(ui.Separator())
     c.add_item(ui.TextDisplay(f"## {ad['title']}"))
     c.add_item(ui.TextDisplay(ad["body"]))
     price, disc = ad["price_cents"], ad["discount_cents"]
