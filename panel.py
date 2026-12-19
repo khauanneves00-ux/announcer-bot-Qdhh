@@ -395,7 +395,7 @@ async def faq(i: discord.Interaction):
             "**Como contrato?**\nEm **Planos Announcer**, clique em Assinar no plano desejado e abra uma proposta. A equipe libera o plano para você.\n\n"
             "**Como cadastro meu anúncio?**\nDepois de liberado, use **Configurar** e clique em Novo anúncio.\n\n"
             "**Como altero ou removo um anúncio?**\nTambém em **Configurar**.")
-    v, _ = _simple(i.guild_id, "FAQ", text)
+    v, _ = _simple(i.guild_id, "FAQ - Announcer Automatic", text)
     await i.response.send_message(view=v, ephemeral=True)
 
 TIERS = [("basic", "Basic", "Para começar a divulgar seu produto."),
@@ -474,7 +474,7 @@ def FaqPanel(gid=None):
     """Última embed do /setup planos: descrição curta e botão FAQ."""
     v = ui.LayoutView(timeout=None)
     c = ui.Container(accent_colour=discord.Colour(db.guild(gid)["color"] if gid else DEFAULT_COLOR))
-    c.add_item(ui.TextDisplay("## FAQ"))
+    c.add_item(ui.TextDisplay("## FAQ - Announcer Automatic"))
     c.add_item(ui.TextDisplay("Ficou com alguma dúvida? Veja as respostas para as perguntas mais comuns sobre os planos e os anúncios."))
     c.add_item(ui.Separator())
     b = ui.Button(label="FAQ", style=discord.ButtonStyle.secondary, custom_id="announcer:faq")
