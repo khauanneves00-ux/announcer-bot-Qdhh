@@ -32,6 +32,12 @@ if "price_cents" not in [r["name"] for r in _c.execute("PRAGMA table_info(plans)
     _c.execute("ALTER TABLE plans ADD COLUMN price_cents INTEGER DEFAULT 0")
 if "role_id" not in [r["name"] for r in _c.execute("PRAGMA table_info(subs)")]:
     _c.execute("ALTER TABLE subs ADD COLUMN role_id INTEGER")  # cargo dado ao liberar o plano
+if "role_id" not in [r["name"] for r in _c.execute("PRAGMA table_info(plans)")]:
+    _c.execute("ALTER TABLE plans ADD COLUMN role_id INTEGER")  # cargo do plano
+    # migração única: cargos que estavam por nome (basic, plus, premium) passam para o plano de mesmo nome
+    for r in _c.execute("SELECT * FROM tier_roles").fetchall():
+        _c.execute("UPDATE plans SET role_id=? WHERE guild_id=? AND role_id IS NULL AND lower(name) LIKE ?",
+                   (r["role_id"], r["guild_id"], f"%{r['tier']}%"))
 if "active" not in [r["name"] for r in _c.execute("PRAGMA table_info(ads)")]:
     _c.execute("ALTER TABLE ads ADD COLUMN active INTEGER DEFAULT 1")
 if _c.execute("PRAGMA user_version").fetchone()[0] < 2:
@@ -82,24 +88,7 @@ def plan(pid): return one("SELECT * FROM plans WHERE id=?", pid)
 def add_plan(gid, name, price_cents, interval, days, max_ads):
     return run("INSERT INTO plans(guild_id,name,price,price_cents,interval_min,duration_days,max_ads) VALUES(?,?,?,?,?,?,?)",
                gid, name, brl(price_cents), price_cents, interval, days, max_ads)
-TIERS = ("basic", "plus", "premium")
-def tier_of(name):
-    n = (name or "").lower()
-    return next((t for t in TIERS if t in n), None)
-def tier_plan(gid, tier): return next((p for p in plans(gid) if tier_of(p["name"]) == tier), None)
-def save_tier_plan(gid, tier, label, price_cents, interval, days, max_ads):
-    """Cria ou atualiza o plano Basic, Plus ou Premium do servidor."""
-    p = tier_plan(gid, tier)
-    if not p: return add_plan(gid, label, price_cents, interval, days, max_ads)
-    run("UPDATE plans SET price=?, price_cents=?, interval_min=?, duration_days=?, max_ads=? WHERE id=?",
-        brl(price_cents), price_cents, interval, days, max_ads, p["id"])
-    return p["id"]
-def tier_role(gid, tier):
-    r = one("SELECT role_id FROM tier_roles WHERE guild_id=? AND tier=?", gid, tier)
-    return r["role_id"] if r else None
-def set_tier_role(gid, tier, role_id):
-    if role_id: run("INSERT OR REPLACE INTO tier_roles(guild_id,tier,role_id) VALUES(?,?,?)", gid, tier, role_id)
-    else: run("DELETE FROM tier_roles WHERE guild_id=? AND tier=?", gid, tier)
+def set_plan_role(pid, role_id): run("UPDATE plans SET role_id=? WHERE id=?", role_id, pid)
 def plan_subs(pid): return q("SELECT * FROM subs WHERE plan_id=?", pid)
 def del_plan(pid):
     sids = [r["id"] for r in q("SELECT id FROM subs WHERE plan_id=?", pid)]
@@ -112,7 +101,7 @@ def give(gid, uid, pid):
     run("INSERT INTO sales(guild_id,user_id,plan_name,price_cents,created_at) VALUES(?,?,?,?,?)",
         gid, uid, p["name"], p["price_cents"] or 0, time.time())
     return run("INSERT INTO subs(guild_id,user_id,plan_id,expires_at,role_id) VALUES(?,?,?,?,?)",
-               gid, uid, pid, time.time() + p["duration_days"] * 86400, tier_role(gid, tier_of(p["name"])))
+               gid, uid, pid, time.time() + p["duration_days"] * 86400, p["role_id"])
 def active_sub(gid, uid):
     return one("""SELECT s.*, p.name, p.interval_min, p.max_ads FROM subs s JOIN plans p ON p.id=s.plan_id
                   WHERE s.guild_id=? AND s.user_id=? AND s.expires_at>? ORDER BY s.expires_at DESC LIMIT 1""",

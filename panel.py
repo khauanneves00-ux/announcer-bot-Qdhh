@@ -201,13 +201,13 @@ class Plans(Base):
     def render(self):
         ps = db.plans(self.gid)
         c = self.container("Planos Announcer", "Planos que seus clientes podem contratar." if ps else "Nenhum plano criado ainda. Clique em **Criar plano**.")
-        for p in ps: c.add_item(ui.TextDisplay(plan_text(p)))
+        for p in ps: c.add_item(ui.TextDisplay(plan_text(p) + (f"\n• Cargo: <@&{p['role_id']}>" if p["role_id"] else "")))
         async def create(i): await i.response.send_modal(PlanModal(self.gid))
         async def assign(i): await self.go(i, Assign)
         async def remove(i): await self.go(i, RemovePlan)
         c.add_item(ui.Separator())
-        async def tiers(i): await self.go(i, PlanTiers)
-        c.add_item(ui.ActionRow(btn("Basic, Plus e Premium", tiers),
+        async def roles(i): await self.go(i, PlanRoles)
+        c.add_item(ui.ActionRow(btn("Cargos dos planos", roles),
                                 btn("Criar plano", create),
                                 btn("Liberar para cliente", assign),
                                 btn("Remover plano", remove)))
@@ -218,66 +218,36 @@ class Plans(Base):
             c.add_item(ui.ActionRow(btn("Revogar assinatura", revoke)))
         self.add_item(c); self.add_item(self.back_row())
 
-class TierModal(ui.Modal):
-    """Cria ou edita o plano Basic, Plus ou Premium."""
-    def __init__(self, gid, key, label):
-        super().__init__(title=f"Plano {label}")
-        self.gid, self.key, self.label = gid, key, label
-        p = db.tier_plan(gid, key)
-        self.price = ui.TextInput(label="Valor da assinatura em R$ (ex: 19,90)", max_length=12,
-                                  default=f"{p['price_cents'] / 100:.2f}".replace(".", ",") if p else "")
-        self.days = ui.TextInput(label="Duração da assinatura (dias)", max_length=4, default=str(p["duration_days"]) if p else "30")
-        self.interval = ui.TextInput(label="Intervalo entre anúncios (minutos)", max_length=5, default=str(p["interval_min"]) if p else "60")
-        self.max_ads = ui.TextInput(label="Máximo de anúncios ativos", max_length=3, default=str(p["max_ads"]) if p else "1")
-        for it in (self.price, self.days, self.interval, self.max_ads): self.add_item(it)
-    async def on_submit(self, i):
-        try:
-            d, iv, m = int(str(self.days)), int(str(self.interval)), int(str(self.max_ads))
-            assert d >= 1 and iv >= 1 and m >= 1
-        except (ValueError, AssertionError):
-            return await i.response.send_message("Duração, intervalo e máximo precisam ser números maiores que 0.", ephemeral=True)
-        cents = db.parse_money(str(self.price))
-        if cents is None or cents < 0:
-            return await i.response.send_message("Valor inválido. Use um número, por exemplo 19,90.", ephemeral=True)
-        db.save_tier_plan(self.gid, self.key, self.label, cents, iv, d, m)
-        await i.response.edit_message(view=PlanTiers(i.user.id, self.gid, i.guild))
-
-class PlanTiers(Base):
+class PlanRoles(Base):
+    """Cargo de cada plano criado: escolhe o plano e depois o cargo."""
+    plan_id = None
+    def __init__(self, owner, gid, guild=None, plan_id=None):
+        self.plan_id = plan_id
+        super().__init__(owner, gid, guild)
     def render(self):
-        c = self.container("Planos Basic, Plus e Premium", "Crie e edite cada plano: valor, duração da assinatura, intervalo entre anúncios, máximo de anúncios e o cargo que a pessoa recebe.")
-        for key, label, _ in TIERS:
-            p = db.tier_plan(self.gid, key); role = db.tier_role(self.gid, key)
-            c.add_item(ui.Separator())
-            info = (f"• **Valor:** {p['price']}\n• **Duração:** {p['duration_days']} dias\n"
-                    f"• **Anúncios:** até {p['max_ads']}, um a cada {p['interval_min']} min" if p else "Ainda não criado.")
-            c.add_item(ui.TextDisplay(f"### {label}\n{info}\n• **Cargo:** " + (f"<@&{role}>" if role else "não definido")))
-        row = ui.ActionRow()
-        for key, label, _ in TIERS:
-            async def cb(i, key=key, label=label): await i.response.send_modal(TierModal(self.gid, key, label))
-            row.add_item(btn(("Editar " if db.tier_plan(self.gid, key) else "Criar ") + label, cb))
-        c.add_item(ui.Separator()); c.add_item(row)
-        async def roles(i): await self.go(i, TierRoles)
-        c.add_item(ui.ActionRow(btn("Cargos dos planos", roles)))
+        ps = db.plans(self.gid)
+        lines = "\n".join(f"• **{p['name']}:** " + (f"<@&{p['role_id']}>" if p["role_id"] else "sem cargo") for p in ps)
+        c = self.container("Cargos dos planos", ("A pessoa recebe o cargo do plano quando ele é liberado e o perde quando a assinatura expira ou é revogada. Meu cargo precisa estar acima dos cargos dos planos.\n\n" + lines) if ps else "Nenhum plano criado ainda. Crie um em **Criar plano**.")
+        if ps:
+            sel = ui.Select(placeholder="Escolha o plano", options=[discord.SelectOption(label=p["name"][:100], value=str(p["id"]), default=p["id"] == self.plan_id) for p in ps])
+            async def pick(i): await i.response.edit_message(view=PlanRoles(self.owner, self.gid, i.guild, int(sel.values[0])))
+            sel.callback = pick
+            c.add_item(ui.ActionRow(sel))
+            plan = db.plan(self.plan_id) if self.plan_id else None
+            if plan and plan["guild_id"] == self.gid:
+                role = self.bot_guild.get_role(plan["role_id"] or 0)
+                rs = ui.RoleSelect(placeholder=f"Cargo do plano {plan['name']}"[:150], min_values=0, max_values=1,
+                                   default_values=[role] if role else [])
+                async def setrole(i):
+                    r = rs.values[0] if rs.values else None
+                    if r and (r.is_default() or r.managed or r >= i.guild.me.top_role):
+                        return await i.response.send_message("Não consigo dar esse cargo: escolha um cargo abaixo do meu cargo (que não seja @everyone nem de integração).", ephemeral=True)
+                    db.set_plan_role(plan["id"], r.id if r else None)
+                    await i.response.edit_message(view=PlanRoles(self.owner, self.gid, i.guild, plan["id"]))
+                rs.callback = setrole
+                c.add_item(ui.ActionRow(rs))
         self.add_item(c)
         async def back(i): await self.go(i, Plans)
-        self.add_item(ui.ActionRow(btn("Voltar", back)))
-
-class TierRoles(Base):
-    def render(self):
-        c = self.container("Cargos dos planos", "Escolha o cargo de cada plano. A pessoa recebe o cargo quando o plano é liberado e o perde quando a assinatura expira ou é revogada. Meu cargo precisa estar acima desses cargos.")
-        for key, label, _ in TIERS:
-            role = self.bot_guild.get_role(db.tier_role(self.gid, key) or 0)
-            sel = ui.RoleSelect(placeholder=f"Cargo do plano {label}", min_values=0, max_values=1,
-                                default_values=[role] if role else [])
-            async def cb(i, key=key, sel=sel):
-                r = sel.values[0] if sel.values else None
-                if r and (r.is_default() or r.managed or r >= i.guild.me.top_role):
-                    return await i.response.send_message("Não consigo dar esse cargo: escolha um cargo abaixo do meu cargo (que não seja @everyone nem de integração).", ephemeral=True)
-                db.set_tier_role(self.gid, key, r.id if r else None); await self.go(i, TierRoles)
-            sel.callback = cb
-            c.add_item(ui.Separator()); c.add_item(ui.TextDisplay(f"**{label}**")); c.add_item(ui.ActionRow(sel))
-        self.add_item(c)
-        async def back(i): await self.go(i, PlanTiers)
         self.add_item(ui.ActionRow(btn("Voltar", back)))
 
 class Assign(Base):
@@ -299,7 +269,7 @@ class Assign(Base):
                     return await i.response.send_message("Escolha uma pessoa, não um bot.", ephemeral=True)
                 db.give(self.gid, self.user.id, self.plan_id)
                 p = db.plan(self.plan_id)
-                err = await give_role(i.guild, self.user.id, db.tier_role(self.gid, db.tier_of(p["name"])))
+                err = await give_role(i.guild, self.user.id, p["role_id"])
                 await i.response.send_message(f"Plano liberado para {self.user.mention}. Ele já pode usar `/anunciar`." + (f"\n{err}" if err else ""), ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
             c.add_item(ui.ActionRow(us)); c.add_item(ui.ActionRow(ps_sel))
             c.add_item(ui.ActionRow(btn("Confirmar", ok)))
@@ -491,34 +461,34 @@ async def faq(i: discord.Interaction):
     v, _ = _simple(i.guild_id, "FAQ - Announcer Automatic", text)
     await i.response.send_message(view=v, ephemeral=True)
 
-TIERS = [("basic", "Basic", "Para começar a divulgar seu produto."),
-         ("plus", "Plus", "Mais alcance para quem quer anunciar com frequência."),
-         ("premium", "Premium", "O máximo de exposição e de anúncios ativos.")]
-
-def find_plan(gid, key):
-    for p in db.plans(gid):
-        if key in p["name"].lower(): return p
-    return None
-
-def subscribe_cb(key):
-    label = next(t[1] for t in TIERS if t[0] == key)
-    async def subscribe(i: discord.Interaction):
-        p = find_plan(i.guild_id, key)
-        if not p:
-            return await i.response.send_message(f"O plano {label} ainda não está disponível.", ephemeral=True)
+class PlanButton(ui.DynamicItem[ui.Button], template=r"announcer:plan:(?P<id>[0-9]+)"):
+    """Botão Assinar de um plano. Um por plano criado; continua funcionando depois de reiniciar o bot."""
+    def __init__(self, plan_id, label="Assinar"):
+        super().__init__(ui.Button(label=label, style=discord.ButtonStyle.secondary, custom_id=f"announcer:plan:{plan_id}"))
+        self.plan_id = plan_id
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(int(match["id"]), item.label)
+    async def callback(self, i: discord.Interaction):
+        p = db.plan(self.plan_id)
+        if not p or p["guild_id"] != i.guild_id:
+            return await i.response.send_message("Esse plano não está mais disponível.", ephemeral=True)
         await i.response.send_modal(ProposalModal(i.guild_id, p["name"]))
-    return subscribe
 
 async def hire(i: discord.Interaction):
     """Planos Announcer: só quem clicou vê (mensagem efêmera)."""
+    ps = db.plans(i.guild_id)
     v = ui.LayoutView(timeout=300)
     c = ui.Container(accent_colour=discord.Colour(db.guild(i.guild_id)["color"]))
     c.add_item(ui.TextDisplay("## Planos Announcer"))
-    for key, label, tagline in TIERS:
-        p = find_plan(i.guild_id, key)
+    c.add_item(ui.Separator())
+    c.add_item(ui.TextDisplay("\n\n".join(plan_text(p) for p in ps) if ps else "Nenhum plano disponível no momento."))
+    if ps:
         c.add_item(ui.Separator())
-        c.add_item(ui.TextDisplay(f"### Plano {label}\n{tagline}\n\n" + (plan_text(p) if p else "Plano ainda não configurado pela equipe.")))
-        c.add_item(ui.ActionRow(btn(f"Assinar {label}", subscribe_cb(key), disabled=p is None)))
+        sel = ui.Select(placeholder="Escolha o plano para assinar", options=[discord.SelectOption(label=p["name"][:100], value=str(p["id"]), description=p["price"]) for p in ps[:25]])
+        async def pick(j): await j.response.send_modal(ProposalModal(j.guild_id, db.plan(int(sel.values[0]))["name"]))
+        sel.callback = pick
+        c.add_item(ui.ActionRow(sel))
     v.add_item(c)
     await i.response.send_message(view=v, ephemeral=True)
 
@@ -538,19 +508,15 @@ def _panel(gid, title, intro, sections):
     v.add_item(c)
     return v
 
-def PlanPanel(key, gid=None):
-    """Embed persistente de um plano (Basic, Plus ou Premium): descrição e botão Assinar embaixo."""
-    _, label, tagline = next(t for t in TIERS if t[0] == key)
-    p = find_plan(gid, key) if gid else None
+def PlanPanel(plan, gid=None):
+    """Embed persistente de um plano criado: título, descrição e botão Assinar."""
     v = ui.LayoutView(timeout=None)
     c = ui.Container(accent_colour=discord.Colour(db.guild(gid)["color"] if gid else DEFAULT_COLOR))
-    c.add_item(ui.TextDisplay(f"## Plano {label}"))
+    c.add_item(ui.TextDisplay(f"## Plano {plan['name']}"))
     c.add_item(ui.Separator())
-    c.add_item(ui.TextDisplay(f"{tagline}\n\n" + (plan_text(p) if p else "Plano ainda não configurado pela equipe.")))
+    c.add_item(ui.TextDisplay(plan_text(plan)))
     c.add_item(ui.Separator())
-    b = ui.Button(label=f"Assinar {label}", style=discord.ButtonStyle.secondary, custom_id=f"announcer:plan:{key}")
-    b.callback = subscribe_cb(key)
-    c.add_item(ui.ActionRow(b))
+    c.add_item(ui.ActionRow(PlanButton(plan["id"], f"Assinar {plan['name']}"[:80])))
     v.add_item(c)
     return v
 
@@ -579,8 +545,9 @@ def FaqPanel(gid=None):
     v.add_item(c)
     return v
 
-def PlansPanels(gid=None):
-    return [PlanPanel(k, gid) for k, _, _ in TIERS]
+def PlansPanels(gid):
+    """Uma embed para cada plano criado no servidor."""
+    return [PlanPanel(p, gid) for p in db.plans(gid)]
 
 def InfoPanel(gid=None):
     """Painel 1: o que é o Announcer, com seções de Planos e FAQ."""
@@ -590,7 +557,7 @@ def InfoPanel(gid=None):
         "• O bot publica o anúncio sozinho no canal escolhido, no intervalo do plano.\n"
         "• Você acompanha, altera e remove seus anúncios quando quiser.",
         [("Planos Announcer", "announcer:hire", hire,
-          "**Planos Announcer**\nVeja os planos Basic, Plus e Premium e assine o seu."),
+          "**Planos Announcer**\nVeja os planos disponíveis e assine o seu."),
          ("FAQ", "announcer:faq", faq,
           "**FAQ**\nEntenda como funcionam os planos e os anúncios.")])
 
@@ -621,4 +588,11 @@ class LegacyPanel(ui.LayoutView):
         for label, cid, cb in [("Minha assinatura", "announcer:sub", sub_status),
                                ("Cadastrar Announcer", "announcer:register", register)]:
             b = ui.Button(label=label, custom_id=cid); b.callback = cb; r1.add_item(b)
-        self.add_item(r1)
+        r2 = ui.ActionRow()
+        for key in ("basic", "plus", "premium"):  # botões Assinar das embeds antigas, que eram por nome
+            async def cb(i, key=key):
+                p = next((p for p in db.plans(i.guild_id) if key in p["name"].lower()), None)
+                if not p: return await i.response.send_message("Esse plano não está mais disponível.", ephemeral=True)
+                await i.response.send_modal(ProposalModal(i.guild_id, p["name"]))
+            b = ui.Button(label=f"Assinar {key}", custom_id=f"announcer:plan:{key}"); b.callback = cb; r2.add_item(b)
+        self.add_item(r1); self.add_item(r2)
