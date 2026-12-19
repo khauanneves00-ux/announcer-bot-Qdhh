@@ -13,6 +13,7 @@ class Bot(discord.Client):
         super().__init__(intents=discord.Intents.default())
         self.tree = app_commands.CommandTree(self)
     async def setup_hook(self):
+        self.add_view(panel.SetupPanel())
         await self.tree.sync()
         self.announcer.start()
 
@@ -38,6 +39,21 @@ async def painel(i: discord.Interaction):
     if not i.user.guild_permissions.manage_guild:
         return await i.response.send_message("Você precisa de Gerenciar Servidor.", ephemeral=True)
     await i.response.send_message(view=panel.Home(i.user.id, i.guild_id, i.guild), ephemeral=True)
+
+setup = app_commands.Group(name="setup", description="Configuração do bot", guild_only=True,
+                           default_permissions=discord.Permissions(manage_guild=True))
+
+@setup.command(name="announcer", description="Envia neste canal o painel dos assinantes")
+async def setup_announcer(i: discord.Interaction):
+    if not i.user.guild_permissions.manage_guild:
+        return await i.response.send_message("Você precisa de Gerenciar Servidor.", ephemeral=True)
+    try:
+        await i.channel.send(view=panel.SetupPanel(i.guild_id))
+    except discord.HTTPException:
+        return await i.response.send_message("Não consegui enviar neste canal (preciso de Ver Canal e Enviar Mensagens).", ephemeral=True)
+    await i.response.send_message("Painel dos assinantes enviado neste canal.", ephemeral=True)
+
+bot.tree.add_command(setup)
 
 @bot.tree.command(name="anunciar", description="Gerencie seus anúncios automáticos")
 @app_commands.guild_only()
