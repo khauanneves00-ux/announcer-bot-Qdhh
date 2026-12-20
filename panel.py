@@ -86,9 +86,14 @@ def deal_view(d, stage, mention=None):
         c.add_item(ui.Separator())
         c.add_item(ui.ActionRow(DealButton("confirmvalue", d["id"], "Confirmar valor"), DealButton("editvalue", d["id"], "Editar")))
     else:
-        c.add_item(ui.TextDisplay("## Resumo da proposta"))
-        c.add_item(ui.Separator())
-        c.add_item(ui.TextDisplay(f"**Anúncio:** {d['ad_title']}\n**Dono do anúncio:** <@{d['seller_id']}>\n**Proposta de:** <@{d['buyer_id']}>\n**Valor:** {db.brl(d['value_cents'])}"))
+        listed = db.brl(d["ad_price_cents"]) if d["ad_price_cents"] else "Não informado"
+        c.add_item(ui.TextDisplay(
+            "# Informações do Anúncio\n\n"
+            "> Confira os detalhes do anúncio ao qual esta proposta está vinculada:\n\n"
+            f"* Anúncio: {d['ad_title']}\n* Vendedor: <@{d['seller_id']}>\n* Valor anunciado: {listed}\n\n"
+            "**Informações da Proposta**\n\n"
+            "> Confira os dados da oferta enviada pelo interessado:\n\n"
+            f"* Comprador: <@{d['buyer_id']}>\n* Valor ofertado: {db.brl(d['value_cents'])}"))
         c.add_item(ui.Separator())
         c.add_item(ui.ActionRow(DealButton("ok", d["id"], "Confirmar"), DealButton("no", d["id"], "Cancelar")))
     v.add_item(c)

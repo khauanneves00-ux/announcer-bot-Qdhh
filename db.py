@@ -69,6 +69,11 @@ if _c.execute("PRAGMA user_version").fetchone()[0] < 6:
       ad_id INTEGER, ad_title TEXT, buyer_id INTEGER, seller_id INTEGER, value_cents INTEGER,
       status TEXT DEFAULT 'value', confirmed TEXT DEFAULT '')""")
     _c.execute("PRAGMA user_version=6")
+if _c.execute("PRAGMA user_version").fetchone()[0] < 7:
+    # valor anunciado, guardado na proposta para o resumo (o anúncio pode ser apagado depois)
+    if "ad_price_cents" not in [r["name"] for r in _c.execute("PRAGMA table_info(deals)")]:
+        _c.execute("ALTER TABLE deals ADD COLUMN ad_price_cents INTEGER")
+    _c.execute("PRAGMA user_version=7")
 _c.commit()
 
 def q(sql, *a): return _c.execute(sql, a).fetchall()
@@ -160,8 +165,9 @@ def analytics(gid):
 
 # propostas (tickets abertos pelo botão do anúncio)
 def add_deal(gid, ch, ad, buyer):
-    return run("INSERT INTO deals(guild_id,channel_id,ad_id,ad_title,buyer_id,seller_id) VALUES(?,?,?,?,?,?)",
-               gid, ch, ad["id"], ad["title"], buyer, ad["user_id"])
+    price = ad["discount_cents"] if ad["discount_cents"] and ad["discount_cents"] < (ad["price_cents"] or 0) else ad["price_cents"]
+    return run("INSERT INTO deals(guild_id,channel_id,ad_id,ad_title,buyer_id,seller_id,ad_price_cents) VALUES(?,?,?,?,?,?,?)",
+               gid, ch, ad["id"], ad["title"], buyer, ad["user_id"], price)
 def deal(did): return one("SELECT * FROM deals WHERE id=?", did)
 def open_deals(gid, ad_id, buyer):
     return q("SELECT * FROM deals WHERE guild_id=? AND ad_id=? AND buyer_id=? AND status!='cancelled'", gid, ad_id, buyer)
